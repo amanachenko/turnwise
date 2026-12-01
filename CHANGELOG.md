@@ -1,0 +1,22 @@
+# Changelog
+
+## 1.0.0 – 2026-12-01
+
+The first public release. Earlier versions were private.
+
+- A thin always-on-top stripe on the edge of your screen fills green, then amber, then red while you talk in an
+  online meeting; past the budget it thickens, pulses and shows the overtime.
+- It comes on by itself while Teams, Chrome, Edge, Slack or Zoom uses the microphone (Telegram and TeamViewer
+  optional), and turns off about ten seconds after the meeting.
+- Your voice starts and ends turns: Silero VAD on the microphone, with echo cancellation and an echo guard; the
+  speaker sound ends your turn when someone else takes over (optional).
+- It uses the microphone the meeting app uses, and says when the meeting app plays somewhere the speaker sound
+  can't reach or when the microphone gives no sound.
+- Turn budgets: Coach (1:00), Lean (0:50), Presenting (2:00), and your own.
+- A tray icon and panel with the running turn and today's numbers (talk time, share of the talk, turns over
+  budget), and an optional summary after each meeting.
+- The stripe is hidden from screen sharing and screenshots, and clicks go through it.
+- A welcome window on first start; Start with Windows only once you say so.
+- Works offline and records no sound. Logs of turns and meetings stay on your computer; an optional voice trace
+  is kept for 14 days.
+- Windows 10 and 11, per-user installer, not code-signed.

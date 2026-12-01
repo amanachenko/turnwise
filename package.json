@@ -1,0 +1,43 @@
+{
+  "name": "turnwise",
+  "productName": "Turnwise",
+  "version": "1.0.0",
+  "description": "Always-on-screen stripe that shows how long you've been talking in a meeting.",
+  "author": "Andrii M",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/amanachenko/turnwise"
+  },
+  "main": "./out/main/index.js",
+  "scripts": {
+    "dev": "npm run -s helper && electron-vite dev",
+    "build": "npm run -s helper && electron-vite build",
+    "preview": "electron-vite preview",
+    "typecheck": "tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
+    "test": "npm run -s fixture && vitest run --dir src",
+    "smoke": "npm run -s build && cross-env TT_SMOKE=1 electron .",
+    "e2e": "npm run -s fixture && npm run -s build && cross-env TT_E2E=1 electron .",
+    "perf": "npm run -s fixture && npm run -s build && cross-env TT_PERF=1 electron .",
+    "dist": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/dist.mts",
+    "helper": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/build-helper.mts",
+    "icons": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/make-icons.mts",
+    "fixture": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/fixture.mts"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "cross-env": "10.1.0",
+    "electron": "45.3.3",
+    "electron-builder": "26.18.0",
+    "electron-vite": "6.0.0",
+    "onnxruntime-web": "1.31.1",
+    "typescript": "7.0.2",
+    "vite": "8.3.8",
+    "vitest": "5.1.0",
+    "zod": "4.6.7"
+  },
+  "allowScripts": {
+    "electron-winstaller": false,
+    "protobufjs": false
+  }
+}

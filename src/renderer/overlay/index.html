@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <title>Turnwise stripe</title>
+    <style>
+      :root {
+        --green: #2ecc71;
+        --amber: #f5a623;
+        --red: #e74c3c;
+      }
+      html, body { margin: 0; height: 100%; overflow: hidden; background: transparent; }
+      /* Shown only while armed (a meeting, or listening), or for a turn or a preview. */
+      #band { transition: opacity 400ms ease; }
+      body[data-visible='false'] #band { opacity: 0; }
+      #stripe { position: absolute; left: 0; right: 0; height: 6px; display: flex; }
+      body[data-edge='bottom'] #stripe { bottom: 0; }
+      body[data-edge='top'] #stripe { top: 0; }
+      .zone { position: relative; height: 100%; }
+      .zone > div { position: absolute; top: 0; bottom: 0; left: 0; }
+      .zone > .track { right: 0; opacity: 0.3; }
+      .zone > .fill { width: 0; }
+
+      #pill {
+        position: absolute;
+        right: 12px;
+        padding: 3px 8px;
+        border-radius: 10px;
+        background: var(--red);
+        color: #fff;
+        font: 600 12px/1.2 'Segoe UI', system-ui, sans-serif;
+        font-variant-numeric: tabular-nums;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+      }
+      body[data-edge='bottom'] #pill { bottom: var(--pill-offset, 10px); }
+      body[data-edge='top'] #pill { top: var(--pill-offset, 10px); }
+      #pill[hidden] { display: none; }
+
+    </style>
+  </head>
+  <body data-edge="bottom">
+    <div id="band">
+      <div id="stripe"></div>
+      <div id="pill" hidden></div>
+    </div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

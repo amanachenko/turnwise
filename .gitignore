@@ -1,0 +1,15 @@
+# Dependencies and build output
+node_modules/
+out/
+dist/
+release/
+coverage/
+.vite/
+*.log
+.DS_Store
+
+# Made on demand by `npm run fixture` (scripts/make-tts-fixture.ps1), not shipped in the repo
+test/fixtures/*.wav
+
+# Private working notes (a separate repository), never part of this one
+notes/

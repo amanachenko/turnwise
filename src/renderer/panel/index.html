@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Turnwise</title>
+    <style>
+      /* The Settings window's colours (renderer/settings/index.html): its cards are the panel's background. */
+      :root {
+        --green: #2ecc71;
+        --amber: #f5a623;
+        --red: #e74c3c;
+        /* The zone colours as text on the background (the clock). */
+        --green-text: #1e9e55;
+        --amber-text: #c47f00;
+        /* Today's over-budget count. */
+        --red-text: #d0392b;
+        --bg: #ffffff;
+        --chip: #f3f4f6;
+        --line: #e1e4e8;
+        --edge: #d0d5dc;
+        --text: #1b1f24;
+        --muted: #5f6b7a;
+        --accent: #0f6cbd;
+        --hover: #e9ecf0;
+        --warn-bg: #fff4ce;
+        --warn-line: #f0d68a;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --green-text: var(--green);
+          --amber-text: var(--amber);
+          --red-text: #ff6b5b;
+          --bg: #262a31;
+          --chip: #1c1f24;
+          --line: #353a43;
+          --edge: #3f4550;
+          --text: #e8eaed;
+          --muted: #9aa4b1;
+          --accent: #4ca0e0;
+          --hover: #323741;
+          --warn-bg: #3d3420;
+          --warn-line: #6b5a2c;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--bg); color: var(--text); overflow: hidden; }
+      body { font: 13.5px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; user-select: none; cursor: default; }
+      body:not([data-loaded='yes']) main { visibility: hidden; }
+      main { border: 1px solid var(--edge); padding: 12px 14px; display: flex; flex-direction: column; gap: 10px; }
+      button { font: inherit; color: inherit; background: transparent; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
+      button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      .muted { color: var(--muted); }
+      .mono { font-family: 'Cascadia Mono', Consolas, ui-monospace, monospace; font-variant-numeric: tabular-nums; }
+      .rule { height: 1px; background: var(--line); margin: 0 -14px; }
+      [hidden] { display: none !important; }
+
+      /* The status line: the tray icon, the state, a button in two states, the cog. */
+      .status { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+      .marker { flex: none; display: block; width: 18px; height: 18px; }
+      .marker svg { display: block; }
+      .status .txt { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--muted); }
+      .status .txt b { color: var(--text); font-weight: 600; }
+      .act { font-weight: 600; font-size: 12.5px; line-height: 1; color: var(--accent); border-color: var(--edge); padding: 5px 10px; }
+      .cog { flex: none; display: grid; place-items: center; width: 28px; height: 28px; padding: 0; }
+      .cog:hover, .act:hover { background: var(--hover); }
+
+      /* The turn: the clock, then the zone bar. */
+      .turn { display: flex; align-items: center; gap: 10px; }
+      .turn .clk { font-weight: 600; font-size: 15px; line-height: 1; min-width: 44px; color: var(--muted); }
+      .turn[data-tone='green'] .clk { color: var(--green-text); }
+      .turn[data-tone='amber'] .clk { color: var(--amber-text); }
+      .turn[data-tone='red'] .clk { color: var(--red); }
+      .bar { display: flex; gap: 3px; height: 8px; }
+      .turn .bar { flex: 1; min-width: 0; }
+      .seg { position: relative; border-radius: 3px; overflow: hidden; min-width: 0; }
+      .seg::before { content: ''; position: absolute; inset: 0; background: var(--c); opacity: 0.26; }
+      .seg i { position: absolute; inset: 0 auto 0 0; background: var(--c); }
+      .seg[data-zone='green'] { --c: var(--green); }
+      .seg[data-zone='amber'] { --c: var(--amber); }
+      .seg[data-zone='red'] { --c: var(--red); }
+
+      #problems { display: flex; flex-direction: column; gap: 6px; }
+      #problems:empty { display: none; }
+      .problem { background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 6px; padding: 6px 10px; font-size: 12.5px; }
+
+      /* Columns as wide as their budgets need (a long name like "Presenting" next to short ones), sharing what's left. */
+      .chips { display: grid; grid-template-columns: repeat(3, minmax(0, auto)); gap: 6px; }
+      .chip { display: flex; flex-direction: column; align-items: stretch; gap: 5px; padding: 7px 8px; background: var(--chip); text-align: left; }
+      .chip:hover { border-color: var(--edge); }
+      .chip[aria-pressed='true'] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+      .chip .row { display: flex; justify-content: space-between; gap: 4px; font-size: 12.5px; white-space: nowrap; }
+      .chip b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+      .chip .row span { color: var(--muted); font-size: 12px; }
+      .chip .bar { height: 4px; gap: 2px; }
+      .chip .seg::before { opacity: 1; }
+
+      /* Today (S23): "Today · 5 meetings", three big numbers with the words that finish them, then the last meeting. */
+      .today { display: flex; flex-direction: column; gap: 8px; font-size: 13px; }
+      .today-h { font-weight: 600; }
+      .today-h .muted { font-weight: 400; }
+      .tiles { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; gap: 8px 12px; }
+      .tile { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      .tile b { font: 600 14px/1.15 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; white-space: nowrap; font-variant-numeric: tabular-nums; }
+      .tile b .n { font-size: 22px; }
+      .tile b.over { color: var(--red-text); }
+      .tile > span { font-size: 12px; line-height: 1.25; color: var(--muted); white-space: nowrap; }
+      .last { display: flex; flex-direction: column; gap: 1px; padding-top: 8px; border-top: 1px dashed var(--line); }
+      .last .k { font-size: 12px; color: var(--muted); }
+      .last .row { display: flex; justify-content: space-between; gap: 8px; white-space: nowrap; }
+      .last .row > span:first-child { overflow: hidden; text-overflow: ellipsis; }
+      .last .r { color: var(--muted); }
+      .last b { font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="status">
+        <span class="marker" id="marker" aria-hidden="true"></span>
+        <span class="txt" id="status"><b id="status-word"></b><span id="status-detail"></span></span>
+        <button class="act" id="action" type="button" hidden></button>
+        <button class="cog" id="settings" type="button" aria-label="Settings" title="Settings">
+          <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M6.03 2.97L6.6 0.94L9.4 0.94L9.97 2.97A5.4 5.4 0 0 1 10.16 3.05L12 2.01L13.99 4L12.95 5.84A5.4 5.4 0 0 1 13.03 6.03L15.06 6.6L15.06 9.4L13.03 9.97A5.4 5.4 0 0 1 12.95 10.16L13.99 12L12 13.99L10.16 12.95A5.4 5.4 0 0 1 9.97 13.03L9.4 15.06L6.6 15.06L6.03 13.03A5.4 5.4 0 0 1 5.84 12.95L4 13.99L2.01 12L3.05 10.16A5.4 5.4 0 0 1 2.97 9.97L0.94 9.4L0.94 6.6L2.97 6.03A5.4 5.4 0 0 1 3.05 5.84L2.01 4L4 2.01L5.84 3.05A5.4 5.4 0 0 1 6.03 2.97ZM8 5.6a2.4 2.4 0 1 0 0 4.8a2.4 2.4 0 1 0 0-4.8z" /></svg>
+        </button>
+      </div>
+
+      <div class="turn" id="turn" hidden>
+        <span class="clk mono" id="turn-clock"></span>
+        <div class="bar" id="turn-bar" aria-hidden="true"></div>
+      </div>
+
+      <div id="problems"></div>
+
+      <div class="rule"></div>
+      <div class="chips" id="budgets" role="group" aria-label="Turn budget"></div>
+
+      <div class="rule"></div>
+      <div class="today" role="group" aria-label="Today">
+        <div class="today-h">Today<span class="muted" id="today-meetings"></span></div>
+        <div class="muted" id="today-empty">No meetings yet</div>
+        <div class="tiles" id="today-tiles">
+          <div class="tile"><b id="tile-talk"></b><span>talking</span></div>
+          <div class="tile"><b id="tile-share"></b><span>of the talk</span></div>
+          <div class="tile"><b id="tile-over"></b><span id="tile-over-words"></span></div>
+        </div>
+        <div class="last" id="today-last">
+          <span class="k">Last meeting</span>
+          <div class="row"><span id="last-title"></span><span class="r" id="last-numbers"></span></div>
+        </div>
+      </div>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

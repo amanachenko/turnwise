@@ -1,0 +1,41 @@
+appId: app.turnwise
+productName: Turnwise
+copyright: Copyright © 2026 Andrii M
+directories:
+  buildResources: build
+  output: release
+files:
+  - out/**
+  - "!out/helper/**"
+  - package.json
+# src/helper/mic-watch.cs, built by scripts/build-helper.mts; it can't run from inside app.asar.
+extraResources:
+  - from: out/helper/mic-watch.exe
+    to: mic-watch.exe
+# Next to Turnwise.exe, with Electron's own LICENSE.electron.txt and LICENSES.chromium.html.
+extraFiles:
+  - from: THIRD-PARTY-NOTICES.txt
+    to: THIRD-PARTY-NOTICES.txt
+# Electron's developer switches, set in Turnwise.exe (G2): it can't be started as a plain Node.js runtime
+# (ELECTRON_RUN_AS_NODE), take NODE_OPTIONS or a debugger (--inspect), and it runs only the app.asar it was built
+# with (checked against the hash electron-builder embeds). That is also why removeDirAfterExit (powershell.ts) is
+# for developer runs only.
+electronFuses:
+  runAsNode: false
+  enableNodeOptionsEnvironmentVariable: false
+  enableNodeCliInspectArguments: false
+  onlyLoadAppFromAsar: true
+  enableEmbeddedAsarIntegrityValidation: true
+win:
+  target: nsis
+  icon: build/icon.ico
+# Per-user, no admin rights, unsigned (SmartScreen warns on first run). build/installer.nsh adds to it.
+nsis:
+  oneClick: true
+  perMachine: false
+  createDesktopShortcut: false
+  createStartMenuShortcut: true
+  shortcutName: Turnwise
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  artifactName: Turnwise-Setup-${version}.${ext}

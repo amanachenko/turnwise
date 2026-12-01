@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'" />
+    <meta name="color-scheme" content="light dark" />
+    <title>Welcome to Turnwise</title>
+    <style>
+      /* The Settings window's colours (renderer/settings/index.html). */
+      :root {
+        --green: #2ecc71;
+        --amber: #f5a623;
+        --red: #e74c3c;
+        --bg: #f3f4f6;
+        --card: #ffffff;
+        --line: #e1e4e8;
+        --text: #1b1f24;
+        --muted: #5f6b7a;
+        --accent: #0f6cbd;
+        --accent-text: #ffffff;
+        --field: #ffffff;
+        --field-line: #c5cbd3;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #1c1f24;
+          --card: #262a31;
+          --line: #353a43;
+          --text: #e8eaed;
+          --muted: #9aa4b1;
+          --accent: #4ca0e0;
+          --accent-text: #0b1520;
+          --field: #1f2228;
+          --field-line: #474e59;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; background: var(--bg); color: var(--text); }
+      body { font: 14px/1.4 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif; padding: 18px 22px 20px; }
+      body:not([data-loaded='yes']) main { visibility: hidden; }
+      h1 { font: 600 20px/1.3 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif; margin: 0 0 6px; }
+      h2 { font-size: 14px; font-weight: 600; margin: 0 0 4px; }
+      p { margin: 0; }
+      .muted, .hint { color: var(--muted); }
+      .hint { font-size: 12.5px; margin: 2px 0 0 26px; }
+
+      /* The stripe, as it fills: green, then amber, then red. */
+      .stripe { display: flex; height: 6px; border-radius: 3px; overflow: hidden; width: 168px; margin: 2px 0 12px; }
+      .stripe > i { height: 100%; }
+      .stripe > .g { flex: 3; background: var(--green); }
+      .stripe > .a { flex: 1; background: var(--amber); }
+      .stripe > .r { flex: 1; background: var(--red); }
+
+      section { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; margin-top: 12px; }
+      section > div + div { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+      ul { margin: 2px 0 4px; padding-left: 20px; }
+      li + li { margin-top: 2px; }
+
+      input, button { font: inherit; color: inherit; }
+      .check { display: flex; gap: 8px; align-items: center; cursor: pointer; }
+      .check + .check, .hint + .check { margin-top: 8px; }
+      input[type='checkbox'] { width: 18px; height: 18px; margin: 0; accent-color: var(--accent); flex: none; }
+      input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+      footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+      button { border-radius: 4px; padding: 5px 22px; min-height: 32px; cursor: pointer; }
+      button.primary { background: var(--accent); border: 1px solid var(--accent); color: var(--accent-text); font-weight: 600; }
+      button.primary:hover { filter: brightness(1.08); }
+    </style>
+  </head>
+  <body>
+    <main>
+      <div class="stripe" aria-hidden="true"><i class="g"></i><i class="a"></i><i class="r"></i></div>
+      <h1>Welcome to Turnwise</h1>
+      <p>
+        A thin stripe on the edge of your screen fills green, then amber, then red while you talk in an online meeting, to
+        help you keep your turns short.
+      </p>
+
+      <section aria-label="About Turnwise">
+        <div>
+          <h2>When it comes on</h2>
+          <p id="apps"></p>
+        </div>
+        <div>
+          <h2>What it uses</h2>
+          <ul>
+            <li>Your microphone, to tell when you're talking.</li>
+            <li>The sound your speakers play, to tell when others are.</li>
+          </ul>
+          <p>
+            Both are checked moment by moment on this computer and thrown away. No sound is recorded and nothing is sent
+            anywhere. Only the timings of your turns and meetings are kept, on this computer.
+          </p>
+        </div>
+        <div>
+          <h2>Where to find it</h2>
+          <p>In the notification area, by the clock: click its icon for today's numbers, right-click it for the menu and Settings.</p>
+        </div>
+      </section>
+
+      <section aria-label="Your choices">
+        <label class="check"><input type="checkbox" id="autostart" /> <span id="autostart-label">Start with Windows</span></label>
+        <label class="check"><input type="checkbox" id="speaker-sound" /> <span>Use speaker sound to tell when others talk</span></label>
+        <p class="hint">Off: your turn ends only once you go quiet, and your share of the talk isn't counted.</p>
+      </section>
+
+      <footer>
+        <span class="muted">You can change these any time in Settings.</span>
+        <button class="primary" id="done">Got it</button>
+      </footer>
+    </main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
