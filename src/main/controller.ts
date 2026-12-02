@@ -93,7 +93,8 @@ export class Controller {
   /** The app of the meeting in progress. */
   private meetingApp: MeetingApp | null = null
   private meetingStats: MeetingStats = newMeetingStats()
-  private meetingCpu: { account: CpuAccount; sampledAt: number } | null = null
+  /** `since`: when counting started (a meeting that took over from another starts a little before that). */
+  private meetingCpu: { account: CpuAccount; since: number; sampledAt: number } | null = null
   /** The last turn's length since listening last started (the tooltip's "Last turn 0:45"). */
   private lastTurnS: number | null = null
   /** The meeting app's devices this meeting (S24). */
@@ -485,20 +486,24 @@ export class Controller {
     this.refresh()
   }
 
-  /** Feeds the allowed apps using the mic to the tracker; also runs every second, so a meeting ends on time. */
+  /**
+   * Feeds the allowed apps using the mic to the tracker; also runs every second, so a meeting ends on time. When
+   * one meeting app hands over to another, the end and the next start come together: timing carries on.
+   */
   private updateMeetings(): void {
     const allow = this.store.config.audio.listenToApps
     const t = this.now()
-    for (const e of this.meetings.update(t, this.micApps.filter((a) => allow[a]))) {
+    const events = this.meetings.update(t, this.micApps.filter((a) => allow[a]))
+    for (const e of events) {
       if (e.type === 'start') {
         this.meetingApp = e.meeting.apps[0] ?? null
         this.meetingStats = newMeetingStats()
         this.devices.reset()
-        this.meetingCpu = { account: new CpuAccount(Date.now(), processCpu()), sampledAt: t }
+        this.meetingCpu = { account: new CpuAccount(Date.now(), processCpu()), since: t, sampledAt: t }
         this.arm = { ...this.arm, meeting: true, skipped: false }
       } else this.endMeeting(t, e)
-      this.syncListening()
     }
+    if (events.length > 0) this.syncListening()
   }
 
   private endMeeting(t: number, e: MeetingEvent): void {
@@ -507,7 +512,7 @@ export class Controller {
     this.handle(this.machine.stop(t, 'meeting-ended'))
     this.sampleMeetingCpu(true)
     const cpuS = this.meetingCpu?.account.cpuS
-    const spanS = t - e.meeting.start
+    const spanS = this.meetingCpu ? t - this.meetingCpu.since : 0
     this.meetingStats.cpuPct = cpuS !== undefined && spanS >= 1 ? (cpuS / spanS) * 100 : null
     this.meetingCpu = null
     const entry = meetingLogEntry(e.meeting, e.end, e.endedBy, this.meetingStats, { mono: t, wallMs: Date.now() })

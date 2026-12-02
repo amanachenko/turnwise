@@ -60,6 +60,7 @@ export interface E2EApp {
 
 /** Consent-store keys for played meetings. */
 const TEAMS_KEY = 'MSTeams_8wekyb3d8bbwe'
+const CHROME_KEY = 'NonPackaged\\C:#Program Files#Google#Chrome#Application#chrome.exe'
 const TELEGRAM_KEY = 'NonPackaged\\C:#Apps#Telegram Desktop#Telegram.exe'
 const delay = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 const near = (a: number | undefined, b: number, tol: number): boolean => a !== undefined && Math.abs(a - b) <= tol
@@ -909,6 +910,42 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
     store.update((c) => {
       c.audio.speakerSound = true
     })
+    await waitFor(dom, (x) => x.phase === 'idle' && !x.visible, 8000)
+
+    // One meeting app handing over to another (a Meet call, then a Teams call straight after, 1.0.1): two
+    // meetings, and timing carries on across the switch, the mic never closed.
+    const handoffBefore = readJsonl<MeetingLogEntry>(MEETINGS_LOG).length
+    controller.mics.simulate([CHROME_KEY])
+    await waitFor(() => controller.listeningInfo(), (l) => l.state === 'running' && controller.meetingInfo().app === 'chrome', 15_000)
+    let handoffStops = 0
+    const stopAudio = controller.audio.stop
+    controller.audio.stop = function (this: typeof controller.audio) {
+      handoffStops++
+      stopAudio.call(this)
+    }
+    controller.mics.simulate([TEAMS_KEY])
+    const firstCall = (await waitFor(() => readJsonl<MeetingLogEntry>(MEETINGS_LOG).slice(handoffBefore), (l) => l.length > 0, 8000))[0]
+    const handedOver = { info: controller.listeningInfo(), app: controller.meetingInfo().app, tray: controller.trayModel()?.status, windowOpen: controller.audio.windowOpen }
+    controller.audio.stop = stopAudio
+    controller.mics.simulate([])
+    const handoffLines = await waitFor(() => readJsonl<MeetingLogEntry>(MEETINGS_LOG).slice(handoffBefore), (l) => l.length > 1, 8000)
+    const secondCall = handoffLines[1]
+    check(
+      'meetings: Chrome handing the mic to Teams logs two meetings, the second starting as the first ends; timing carries on, the mic never closed',
+      handoffLines.length === 2 &&
+        firstCall?.app === 'chrome' &&
+        firstCall.apps.join() === 'chrome' &&
+        secondCall?.app === 'teams' &&
+        secondCall.apps.join() === 'teams' &&
+        Math.abs(Date.parse(secondCall.start) - Date.parse(firstCall.end)) < 1000 &&
+        handoffStops === 0 &&
+        handedOver.windowOpen &&
+        handedOver.info.on &&
+        handedOver.info.state === 'running' &&
+        handedOver.app === 'teams' &&
+        (handedOver.tray?.startsWith('On · Teams') ?? false),
+      { handoffLines, handedOver, handoffStops }
+    )
     await waitFor(dom, (x) => x.phase === 'idle' && !x.visible, 8000)
 
     // ---- The meeting app's devices (S24) ----

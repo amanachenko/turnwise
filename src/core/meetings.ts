@@ -1,18 +1,23 @@
 // Meetings and arming. A meeting is a stretch of time while an allowlisted app (audio.listenToApps) uses the
-// microphone. It arms Turnwise: it listens, and the stripe shows. Pure: the app list comes in from the
+// microphone; when another such app takes over from it, that's the next meeting. It arms Turnwise: it listens, and
+// the stripe shows. Pure: the app list comes in from the
 // mic watcher (core/mic-watcher.ts; on Windows the consent store), decisions go out.
 
 import type { MeetingApp } from './meeting-apps'
 import { r2, wallTime, type ClockPair } from './turn-log'
 
-/** Apps often let go of the mic for a moment (switching devices, rejoining); a meeting ends after this long without. */
+/**
+ * Apps often let go of the mic for a moment (switching devices, rejoining); a meeting ends after its app has been
+ * without it this long. If another meeting app has the mic by then, that's the next meeting (a Meet call, then a
+ * Teams call straight after).
+ */
 export const MEETING_END_DELAY_S = 10
 
 export interface Meeting {
-  /** The app that started it first, then any others that used the mic during it. */
+  /** The meeting's app (the one that started it) first, then any others that used the mic while it was on. */
   apps: MeetingApp[]
   start: number
-  /** When no meeting app was seen any more; null while one holds the mic. */
+  /** When the meeting's app let go of the mic; null while it holds it. */
   releasedAt: number | null
 }
 
@@ -25,6 +30,8 @@ export type MeetingEvent =
 
 export class MeetingTracker {
   private meeting: Meeting | null = null
+  /** Other meeting apps seen with the mic since the meeting's app let go, and when each was first seen. */
+  private away = new Map<MeetingApp, number>()
 
   constructor(public endDelayS = MEETING_END_DELAY_S) {}
 
@@ -38,20 +45,24 @@ export class MeetingTracker {
    */
   update(now: number, apps: readonly MeetingApp[]): MeetingEvent[] {
     const m = this.meeting
-    if (apps.length > 0) {
-      if (!m) {
-        this.meeting = { apps: [...apps], start: now, releasedAt: null }
-        return [{ type: 'start', meeting: this.meeting }]
-      }
-      for (const a of apps) if (!m.apps.includes(a)) m.apps.push(a)
+    if (!m) return apps.length > 0 ? [this.begin(now, [...apps])] : []
+    if (apps.includes(m.apps[0]!)) {
+      // The meeting's app has the mic (again): whoever used it meanwhile was part of this meeting.
+      for (const a of [...this.away.keys(), ...apps]) if (!m.apps.includes(a)) m.apps.push(a)
+      this.away.clear()
       m.releasedAt = null
       return []
     }
-    if (!m) return []
     m.releasedAt ??= now
+    for (const a of apps) if (!this.away.has(a)) this.away.set(a, now)
     if (now - m.releasedAt < this.endDelayS) return []
+    const end: MeetingEvent = { type: 'end', meeting: m, end: m.releasedAt, endedBy: 'released' }
+    // Another app took over: the next meeting, from when it was first seen with the mic.
+    const next = [...this.away].filter(([a]) => apps.includes(a))
     this.meeting = null
-    return [{ type: 'end', meeting: m, end: m.releasedAt, endedBy: 'released' }]
+    this.away.clear()
+    if (next.length === 0) return [end]
+    return [end, this.begin(next[0]![1], next.map(([a]) => a))]
   }
 
   /** Ends a meeting in progress now (Turnwise is quitting). */
@@ -59,7 +70,13 @@ export class MeetingTracker {
     const m = this.meeting
     if (!m) return []
     this.meeting = null
+    this.away.clear()
     return [{ type: 'end', meeting: m, end: m.releasedAt ?? now, endedBy: 'quit' }]
+  }
+
+  private begin(start: number, apps: MeetingApp[]): MeetingEvent {
+    this.meeting = { apps, start, releasedAt: null }
+    return { type: 'start', meeting: this.meeting }
   }
 }
 

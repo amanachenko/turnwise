@@ -1,7 +1,7 @@
 {
   "name": "turnwise",
   "productName": "Turnwise",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Always-on-screen stripe that shows how long you've been talking in a meeting.",
   "author": "Andrii M",
   "license": "MIT",

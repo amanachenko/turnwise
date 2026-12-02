@@ -40,12 +40,77 @@ describe('MeetingTracker', () => {
     expect(m.update(44, [])).toMatchObject([{ type: 'end', end: 34 }])
   })
 
-  it('collects every meeting app that joins in', () => {
+  it('collects the meeting apps that use the mic while its own app has it', () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['teams'])
+    m.update(10, ['teams', 'chrome'])
+    m.update(12, ['teams'])
+    expect(m.update(100, ['teams'])).toEqual([])
+    expect(m.current).toMatchObject({ apps: ['teams', 'chrome'], start: 0, releasedAt: null })
+  })
+
+  it('another app taking over is the next meeting, from when it took the mic (a Meet call, then a Teams call)', () => {
     const m = new MeetingTracker(10)
     m.update(0, ['chrome'])
-    m.update(3, ['chrome', 'teams'])
-    m.update(4, ['teams'])
-    expect(m.current?.apps).toEqual(['chrome', 'teams'])
+    expect(m.update(1800, [])).toEqual([])
+    expect(m.update(1800.04, ['teams'])).toEqual([])
+    expect(m.update(1809.9, ['teams'])).toEqual([])
+    const events = m.update(1810, ['teams'])
+    expect(events).toMatchObject([
+      { type: 'end', end: 1800, endedBy: 'released', meeting: { apps: ['chrome'], start: 0 } },
+      { type: 'start', meeting: { apps: ['teams'], start: 1800.04, releasedAt: null } }
+    ])
+    expect(m.current).toBe(events[1]!.meeting)
+    expect(m.update(4000, [])).toEqual([])
+    expect(m.update(4010, [])).toMatchObject([{ type: 'end', end: 4000, meeting: { apps: ['teams'], start: 1800.04 } }])
+  })
+
+  it('joining the next call before leaving the last one: the next meeting starts when the first app lets go', () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['chrome'])
+    m.update(50, ['teams', 'chrome'])
+    expect(m.update(52, ['teams'])).toEqual([])
+    expect(m.update(62, ['teams'])).toMatchObject([
+      { type: 'end', end: 52, meeting: { apps: ['chrome', 'teams'] } },
+      { type: 'start', meeting: { apps: ['teams'], start: 52 } }
+    ])
+  })
+
+  it("the meeting's app letting go for a moment while another app has the mic is still one meeting", () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['teams'])
+    m.update(10, ['teams', 'chrome'])
+    expect(m.update(20, ['chrome'])).toEqual([])
+    expect(m.update(25, ['teams', 'chrome'])).toEqual([])
+    expect(m.update(100, ['teams', 'chrome'])).toEqual([])
+    // An app that used the mic only during the moment counts as part of the meeting too.
+    m.update(200, [])
+    m.update(203, ['slack'])
+    m.update(204, [])
+    expect(m.update(206, ['teams'])).toEqual([])
+    expect(m.current).toMatchObject({ apps: ['teams', 'chrome', 'slack'], start: 0, releasedAt: null })
+  })
+
+  it('an app that takes the mic during the wait but lets go before it ends starts nothing', () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['teams'])
+    m.update(20, [])
+    m.update(22, ['chrome'])
+    m.update(25, [])
+    expect(m.update(30, [])).toMatchObject([{ type: 'end', end: 20, meeting: { apps: ['teams'] } }])
+    expect(m.current).toBeNull()
+  })
+
+  it('two apps taking over: the next meeting is the one that took the mic first', () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['teams'])
+    m.update(20, [])
+    m.update(21, ['zoom'])
+    m.update(22, ['chrome', 'zoom'])
+    expect(m.update(30, ['chrome', 'zoom'])).toMatchObject([
+      { type: 'end', end: 20, meeting: { apps: ['teams'] } },
+      { type: 'start', meeting: { apps: ['zoom', 'chrome'], start: 21 } }
+    ])
   })
 
   it('close() ends a meeting at once, at its release time if it was winding down', () => {
@@ -56,6 +121,12 @@ describe('MeetingTracker', () => {
     m.update(40, ['slack'])
     m.update(50, [])
     expect(m.close(52)).toMatchObject([{ type: 'end', end: 50, endedBy: 'quit' }])
+    // Quitting while another app takes over: the meeting ends when its own app let go; nothing new starts.
+    m.update(60, ['slack'])
+    m.update(70, ['zoom'])
+    expect(m.close(72)).toMatchObject([{ type: 'end', end: 70, endedBy: 'quit', meeting: { apps: ['slack'] } }])
+    expect(m.current).toBeNull()
+    expect(m.update(73, [])).toEqual([])
   })
 })
 

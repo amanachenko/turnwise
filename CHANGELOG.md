@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 – 2026-12-02
+
+- A call in one app straight after a call in another (a Meet call in Chrome, then a Teams call) now counts as two
+  meetings, each with its own app, numbers and summary. Before, it was one long meeting named after the first app.
+  Timing carries on across the switch.
+
 ## 1.0.0 – 2026-12-01
 
 The first public release. Earlier versions were private.
