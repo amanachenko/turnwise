@@ -4,7 +4,12 @@
 // audio streams running on which device (Windows audio sessions); this decides from that report:
 // - which mic the meeting app uses, so "Same as the meeting app" (audio.micDeviceId 'meeting') opens that one;
 // - whether the meeting app plays on the default output, which the loopback records (Electron can only record
-//   that one). When it plays only elsewhere, the others' voices can't be counted.
+//   that one). When it plays only elsewhere, the others' voices can't be counted;
+// - and whether that elsewhere is out loud (S26): laptop speakers, a display's. Then the mic picks up the others'
+//   voices, and nothing can tell them from mine: neither the loopback, nor the mic's echo cancellation, which
+//   cancels only what the default output plays. Seen in use: a Bluetooth headset left on the table, still the
+//   default output, while Teams used the laptop's mic and speakers; the others' voices made long turns. Turnwise
+//   doesn't time turns then (controller.ts), and says what to change.
 // Pure (unit-tested): reports and times in, decisions and words out.
 
 import { APP_LABEL, identifyApp, keyForExe, type MeetingApp } from './meeting-apps'
@@ -19,6 +24,32 @@ interface Input {
 export interface AudioEndpoint {
   id: string
   name: string
+  /** Windows' EndpointFormFactor (PKEY_AudioEndpoint_FormFactor), when it says: see FORM. */
+  formFactor?: number
+  /** The physical device it is part of (PKEY_Device_ContainerId, "{...}"), when Windows says: a headset's mic and
+   *  earphones share one; the computer's own devices have COMPUTER_CONTAINER. */
+  container?: string
+}
+
+/** Windows' EndpointFormFactor values Turnwise looks at. Speakerphones say they are handsets. */
+export const FORM = { speakers: 1, lineLevel: 2, headphones: 3, headset: 5, handset: 6, passthrough: 7, spdif: 8, display: 9 } as const
+
+/** Outputs that play into the room: speakers, line out and digital outs (to an amplifier), a display's speakers.
+ *  Not headphones, headsets or handsets; nor a network device (remote desktop) or an unknown one. */
+const OUT_LOUD_FORMS: ReadonlySet<number> = new Set([FORM.speakers, FORM.lineLevel, FORM.passthrough, FORM.spdif, FORM.display])
+
+/** The container of the devices built into the computer: a laptop's speakers and mic share it. */
+export const COMPUTER_CONTAINER = '{00000000-0000-0000-ffff-ffffffffffff}'
+
+/**
+ * Whether what `output` plays can reach a mic: it plays into the room, and isn't part of the same external device as
+ * one of the meeting app's `mics` (USB headsets often call their earphones speakers; a speakerphone cancels its own
+ * echo). Unknown (no form factor): no, so nothing changes without one.
+ */
+export function outLoud(output: AudioEndpoint, mics: readonly AudioEndpoint[]): boolean {
+  if (output.formFactor === undefined || !OUT_LOUD_FORMS.has(output.formFactor)) return false
+  const box = output.container?.toLowerCase()
+  return !(box && box !== COMPUTER_CONTAINER && mics.some((m) => m.container?.toLowerCase() === box))
 }
 
 /** An audio stream running right now: an app playing on an output, or recording from an input. */
@@ -45,7 +76,11 @@ export const EMPTY_SESSION_REPORT: AudioSessionReport = { defaultRender: null, d
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 function endpoint(v: unknown): AudioEndpoint | null {
-  return isObj(v) && typeof v.id === 'string' && typeof v.name === 'string' ? { id: v.id, name: v.name } : null
+  if (!isObj(v) || typeof v.id !== 'string' || typeof v.name !== 'string') return null
+  const ep: AudioEndpoint = { id: v.id, name: v.name }
+  if (typeof v.formFactor === 'number' && Number.isInteger(v.formFactor)) ep.formFactor = v.formFactor
+  if (typeof v.container === 'string' && v.container !== '') ep.container = v.container
+  return ep
 }
 
 /** Reads the JSON of the helper's `audio` line; null if it isn't a report. Malformed sessions are left out. */
@@ -133,15 +168,18 @@ export function matchInput(inputs: readonly Input[], name: string): string | nul
 /** The output check: whether the meeting app plays on the default output (which the loopback records). */
 export type OutputCheck =
   | { kind: 'ok' }
-  /** It plays only elsewhere: the loopback doesn't get the others' voices. */
-  | { kind: 'mismatch'; outputs: AudioEndpoint[]; defaultOutput: AudioEndpoint }
+  /** It plays only elsewhere: the loopback doesn't get the others' voices. `loud`: the first of those outputs that
+   *  plays into the room (see outLoud), when one does: then the mic gets them instead. */
+  | { kind: 'mismatch'; outputs: AudioEndpoint[]; defaultOutput: AudioEndpoint; loud: AudioEndpoint | null }
   /** Nothing to go by: no report, no default output, or the app plays nothing right now. */
   | { kind: 'unknown' }
 
 export function checkOutput(report: AudioSessionReport | null, app: AppDevices | null): OutputCheck {
   const def = report?.defaultRender ?? null
   if (!def || !app || app.outputs.length === 0) return { kind: 'unknown' }
-  return app.outputs.some((d) => d.id === def.id) ? { kind: 'ok' } : { kind: 'mismatch', outputs: app.outputs, defaultOutput: def }
+  if (app.outputs.some((d) => d.id === def.id)) return { kind: 'ok' }
+  const loud = app.outputs.find((d) => outLoud(d, app.mics)) ?? null
+  return { kind: 'mismatch', outputs: app.outputs, defaultOutput: def, loud }
 }
 
 /** A mismatch ends only after the app has played on the default output this long (s): a notification sound there
@@ -164,8 +202,15 @@ export class MeetingDevices {
   constructor(readonly holdS = MISMATCH_HOLD_S) {}
 
   reset(): void {
-    this.app_ = this.mic_ = this.okSince = this.mismatch_ = null
+    this.app_ = this.mic_ = null
     this.mics_ = []
+    this.forgetOutput()
+  }
+
+  /** Timing stopped for a while: the output is decided afresh when it starts again (a mismatch kept from before
+   *  would hold for nothing, and out loud, keep timing off). The mic stays, to open it again at once. */
+  forgetOutput(): void {
+    this.okSince = this.mismatch_ = null
     this.outputs_ = []
   }
 
@@ -191,6 +236,11 @@ export class MeetingDevices {
   /** The app plays only on other outputs than the default one (held as described above). */
   get mismatch(): Extract<OutputCheck, { kind: 'mismatch' }> | null {
     return this.mismatch_
+  }
+
+  /** ... and plays out loud there: the mic picks up the others' voices (held with the mismatch). */
+  get outLoud(): Extract<OutputCheck, { kind: 'mismatch' }> | null {
+    return this.mismatch_?.loud ? this.mismatch_ : null
   }
 
   update(t: number, report: AudioSessionReport | null, apps: readonly MeetingApp[], isSelf: (key: string) => boolean): void {
@@ -227,9 +277,20 @@ export class MeetingDevices {
 
 const names = (list: readonly AudioEndpoint[]): string => list.map((d) => d.name).join(' and ')
 
-/** The panel's and the menu's warning while the meeting app plays elsewhere than the default output. */
+/** The panel's and the menu's warning while the meeting app plays elsewhere than the default output (in a headset). */
 export function outputWarning(app: MeetingApp, m: Extract<OutputCheck, { kind: 'mismatch' }>): string {
   return `Others' voices aren't counted: ${APP_LABEL[app]} plays on ${names(m.outputs)}, not on the default output, ${m.defaultOutput.name}. Turns end when you pause.`
+}
+
+/** Why turns can't be timed while the meeting app plays out loud elsewhere (after "Can't time turns: "), and the
+ *  two ways out. */
+export function outLoudText(app: MeetingApp, m: Extract<OutputCheck, { kind: 'mismatch' }>): string {
+  const label = APP_LABEL[app]
+  const loud = m.loud ?? m.outputs[0]!
+  return (
+    `${label} plays on ${names(m.outputs)}, not on the default output, ${m.defaultOutput.name}, so others' voices would count as yours. ` +
+    `Choose ${loud.name} as Windows' output (the speaker icon on the taskbar), or switch ${label} to ${m.defaultOutput.name}.`
+  )
 }
 
 /**

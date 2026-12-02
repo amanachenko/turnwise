@@ -14,8 +14,8 @@ export const dayOf = (iso: string): string => iso.slice(0, 10)
 /** "11:42" from a log time. */
 export const clockOf = (iso: string): string => iso.slice(11, 16)
 
-/** A meeting in progress: it counts as one of today's, and its voices count towards the share (unless the speaker
- *  sound was off for some of it: then the others' voices weren't counted). */
+/** A meeting in progress: it counts as one of today's, and its voices count towards the share (unless the others'
+ *  voices weren't counted for too much of it: meetings.ts othersUnknown). */
 export interface LiveMeeting {
   speakingS: number
   othersS: number
@@ -62,6 +62,7 @@ export class DayLog {
     let speaking = 0
     let all = 0
     // Only meetings where the others' voices were counted: one with the speaker sound off would read as all mine.
+    // (A meeting log line has othersS null then; a live meeting says othersOff.)
     for (const m of [...this.meetings, ...(live && !live.othersOff ? [live] : [])]) {
       if (m.othersS === null) continue
       speaking += m.speakingS ?? 0

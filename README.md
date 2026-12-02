@@ -110,7 +110,9 @@ Everything is also in `config.json`, and hand edits apply when you save the file
   such as Firefox, Webex or Discord, aren't recognised yet; start timing from the tray menu for those. Adding one is
   a small change in `src/core/meeting-apps.ts`, and issues and pull requests are welcome.
 - With speakers rather than a headset, Windows' echo cancellation keeps the meeting's sound from counting as you.
-  If it still does, a headset helps.
+  If it still does, a headset helps. This works only when the meeting plays on Windows' output (the speaker icon
+  on the taskbar). If the meeting app plays out loud somewhere else, Turnwise shows "Can't time turns" and says
+  what to change.
 - macOS and Linux aren't supported. [`docs/porting.md`](docs/porting.md) lists what a port would need.
 
 ## Support

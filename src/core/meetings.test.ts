@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { arming, MeetingTracker, meetingLogEntry, newMeetingStats, talkShare, toggleListening, type ArmingState } from './meetings'
+import { arming, MeetingTracker, meetingLogEntry, newMeetingStats, OTHERS_OFF_MAX, othersUnknown, talkShare, toggleListening, type ArmingState } from './meetings'
 import { appsUsingMic } from './meeting-apps'
 
 describe('appsUsingMic', () => {
@@ -175,10 +175,10 @@ describe('meetingLogEntry', () => {
   it('writes local times, the duration, the turn totals, the talk share and the CPU use', () => {
     const clock = { mono: 1000, wallMs: Date.UTC(2026, 10, 17, 9, 0, 0) }
     const m = { apps: ['teams' as const, 'chrome' as const], start: 400, releasedAt: 980 }
-    const stats = { turns: 7, talkS: 123.456, listened: true, speakingS: 100.004, othersS: 299.996, othersOff: false, cpuPct: 7.26 }
+    const stats = { turns: 7, talkS: 123.456, listened: true, speakingS: 100.004, othersS: 299.996, timedS: 560, othersOffS: 0, cpuPct: 7.26 }
     const e = meetingLogEntry(m, 980, 'released', stats, clock, 60)
     expect(e).toEqual({
-      v: 3,
+      v: 4,
       app: 'teams',
       apps: ['teams', 'chrome'],
       start: '2026-11-17T09:50:00.000+01:00',
@@ -204,9 +204,22 @@ describe('meetingLogEntry', () => {
 
   it("has no others' time or share when the speaker sound was off; my own speaking time stays", () => {
     const m = { apps: ['teams' as const], start: 0, releasedAt: 600 }
-    const stats = { ...newMeetingStats(), listened: true, turns: 3, talkS: 90, speakingS: 80, othersS: 0, othersOff: true }
+    const stats = { ...newMeetingStats(), listened: true, turns: 3, talkS: 90, speakingS: 80, othersS: 0, timedS: 590, othersOffS: 590 }
     const e = meetingLogEntry(m, 600, 'released', stats, { mono: 600, wallMs: 0 }, 0)
-    expect(e).toMatchObject({ v: 3, speakingS: 80, othersS: null, talkShare: null, turns: 3, listened: true })
-    expect(talkShare(stats)).toBeNull()
+    expect(e).toMatchObject({ v: 4, speakingS: 80, othersS: null, talkShare: null, turns: 3, listened: true })
+    expect(othersUnknown(stats)).toBe(true)
+    expect(talkShare({ ...stats, othersOff: true })).toBeNull()
+  })
+
+  it("the meeting app on another output for its first 23 s of an hour leaves the others' time and the share", () => {
+    expect(OTHERS_OFF_MAX).toBe(0.05)
+    const m = { apps: ['chrome' as const], start: 0, releasedAt: 3922 }
+    const stats = { ...newMeetingStats(), listened: true, speakingS: 1188, othersS: 1700, timedS: 3900, othersOffS: 23 }
+    const e = meetingLogEntry(m, 3922, 'released', stats, { mono: 3922, wallMs: 0 }, 0)
+    expect(e).toMatchObject({ othersS: 1700, talkShare: 0.41 })
+    // More than 5% of the time: unknown.
+    expect(othersUnknown({ timedS: 600, othersOffS: 31 })).toBe(true)
+    expect(othersUnknown({ timedS: 600, othersOffS: 30 })).toBe(false)
+    expect(othersUnknown(newMeetingStats())).toBe(false)
   })
 })

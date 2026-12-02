@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.2 – 2026-12-02
+
+- When the meeting app plays out loud on speakers that aren't Windows' output (say, a headset is still connected
+  and is the output, but the call is on the laptop speakers), the microphone picks up the others' voices and they
+  counted as yours. Now Turnwise shows "Can't time turns" with what to change: choose those speakers as Windows'
+  output, or switch the meeting app to the headset. Timing comes back on its own after the change.
+- Your share of the talk is now kept when the others' voices couldn't be counted for only a moment, say while the
+  meeting app switched devices at the start. Before, a few seconds of that blanked the share for the whole meeting.
+
 ## 1.0.1 – 2026-12-02
 
 - A call in one app straight after a call in another (a Meet call in Chrome, then a Teams call) now counts as two

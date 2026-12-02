@@ -35,8 +35,8 @@ const RESTARTS: readonly AudioRestart[] = ['devices', 'mic-ended', 'loopback-end
 /** After the audio process dies: wait this long before each new try, then give up until listening restarts. */
 const RETRY_MS = [2000, 10_000, 30_000]
 
-/** What the engine knows; the controller adds the rest (the meeting app's mic and the device warnings). */
-export type AudioStatus = Omit<ListeningInfo, 'on' | 'reason' | 'micApp' | 'warnings'>
+/** What the engine knows; the controller adds the rest (the meeting app's devices and the warnings about them). */
+export type AudioStatus = Omit<ListeningInfo, 'on' | 'reason' | 'micApp' | 'warnings' | 'outLoud'>
 
 const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const numOrNull = (v: unknown): v is number | null => v === null || num(v)
@@ -152,9 +152,20 @@ export class AudioEngine {
     return this.state === 'running' ? (this.page?.mic?.follow ?? null) : null
   }
 
+  /** The others' voices count: the loopback runs and isn't left out (not with the speaker sound off, the loopback
+   *  failing, or the meeting app on another output). */
+  get farCounted(): boolean {
+    return this.state === 'running' && this.page?.loopback?.ok === true && !this.ignoreFar
+  }
+
+  /** Running without them. Not while starting: the page opens the mic, and its frames flow, before the loopback. */
+  get farMissing(): boolean {
+    return this.state === 'running' && !this.farCounted
+  }
+
   get status(): AudioStatus {
     const mic = this.page?.mic ?? null
-    const loopback = this.state === 'running' && this.page?.loopback?.ok === true && !this.ignoreFar
+    const loopback = this.farCounted
     const method = this.mixer.guard
     let warning: string | null = null
     if (this.state === 'running') {
@@ -324,7 +335,7 @@ export class AudioEngine {
   private applyMixer(): void {
     const opts = this.opts
     if (!opts) return
-    const loopback = this.state === 'running' && this.page?.loopback?.ok === true && !this.ignoreFar
+    const loopback = this.farCounted
     const method = guardMethod(opts.guard, this.page?.mic?.echoCancellation, loopback)
     this.emit(this.mixer.configure(voiceParams(opts.threshold, opts.echoBelowDb), method, loopback))
   }

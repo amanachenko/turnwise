@@ -4,6 +4,8 @@ import {
   appDevices,
   bareLabel,
   checkOutput,
+  COMPUTER_CONTAINER,
+  FORM,
   matchInput,
   MeetingDevices,
   MIC_SILENT_AFTER_S,
@@ -11,6 +13,8 @@ import {
   micSilentText,
   MicSilence,
   micWarning,
+  outLoud,
+  outLoudText,
   outputWarning,
   parseSessionReport,
   sameDevice,
@@ -24,12 +28,17 @@ const TEAMS = 'C:\\Program Files\\WindowsApps\\MSTeams_25.1.0_x64__8wekyb3d8bbwe
 const WEBVIEW = 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\131.0\\msedgewebview2.exe'
 const CHROME = 'C:\\Program Files\\Google\\Chrome\\Application\\chrome.exe'
 const SELF = 'C:\\Users\\me\\AppData\\Local\\Programs\\turnwise\\Turnwise.exe'
+/** EndpointFormFactor Microphone (inputs only; Turnwise doesn't look at it). */
+const FORM_MIC = 4
 const isSelf = (key: string): boolean => key.toLowerCase() === keyForExe(SELF).toLowerCase()
 
-const laptopMic: AudioEndpoint = { id: '{0.0.1.00000000}.{mic}', name: 'Microphone Array (Contoso(R) Audio)' }
-const headsetMic: AudioEndpoint = { id: '{0.0.1.00000000}.{hs}', name: 'Headset (Fabrikam BT Headset Hands-Free)' }
-const speakers: AudioEndpoint = { id: '{0.0.0.00000000}.{spk}', name: 'Speakers (Contoso(R) Audio)' }
-const headphones: AudioEndpoint = { id: '{0.0.0.00000000}.{hp}', name: 'Headphones (Fabrikam BT Headset)' }
+// As the helper reports them (form factors and containers as a laptop and a Bluetooth headset give them).
+const BT_HEADSET = '{6a1e0c4e-0000-1000-8000-00805f9b34fb}'
+const USB_HEADSET = '{d2c1b3a4-1111-2222-3333-444455556666}'
+const laptopMic: AudioEndpoint = { id: '{0.0.1.00000000}.{mic}', name: 'Microphone Array (Contoso(R) Audio)', formFactor: FORM_MIC, container: COMPUTER_CONTAINER }
+const headsetMic: AudioEndpoint = { id: '{0.0.1.00000000}.{hs}', name: 'Headset (Fabrikam BT Headset Hands-Free)', formFactor: FORM.headset, container: BT_HEADSET }
+const speakers: AudioEndpoint = { id: '{0.0.0.00000000}.{spk}', name: 'Speakers (Contoso(R) Audio)', formFactor: FORM.speakers, container: COMPUTER_CONTAINER }
+const headphones: AudioEndpoint = { id: '{0.0.0.00000000}.{hp}', name: 'Headphones (Fabrikam BT Headset)', formFactor: FORM.headphones, container: BT_HEADSET }
 
 const session = (flow: 'render' | 'capture', device: AudioEndpoint, ...exes: string[]): AudioSession => ({ flow, device, pid: 1, exes })
 const report = (defaultRender: AudioEndpoint | null, ...sessions: AudioSession[]): AudioSessionReport => ({
@@ -51,6 +60,17 @@ const headsetDefault = report(
 describe('parseSessionReport', () => {
   it("reads the helper's JSON", () => {
     expect(parseSessionReport(JSON.stringify(headsetDefault))).toEqual(headsetDefault)
+  })
+
+  it("keeps a device's form factor and container only when the helper gives them", () => {
+    const r = parseSessionReport(
+      JSON.stringify({
+        defaultRender: { id: 'a', name: 'A', formFactor: 'one', container: '' },
+        sessions: [{ flow: 'render', device: { id: 'b', name: 'B', formFactor: 9, container: '{c}' }, pid: 1, exes: [CHROME] }]
+      })
+    )
+    expect(r?.defaultRender).toEqual({ id: 'a', name: 'A' })
+    expect(r?.sessions[0]?.device).toEqual({ id: 'b', name: 'B', formFactor: 9, container: '{c}' })
   })
 
   it('leaves out malformed sessions and rejects what is not a report', () => {
@@ -117,9 +137,50 @@ describe('labels', () => {
   })
 })
 
+describe('outLoud', () => {
+  it('speakers, line out, digital outs and displays play into the room', () => {
+    expect(outLoud(speakers, [laptopMic])).toBe(true)
+    // The laptop's own speakers and mic are both the computer's: that's no headset.
+    expect(outLoud(speakers, [speakers])).toBe(true)
+    const display: AudioEndpoint = { id: 'd', name: 'Contoso Monitor (Fabrikam High Definition Audio)', formFactor: FORM.display, container: '{dd}' }
+    expect(outLoud(display, [laptopMic])).toBe(true)
+    for (const formFactor of [FORM.lineLevel, FORM.passthrough, FORM.spdif]) expect(outLoud({ ...speakers, formFactor }, [laptopMic])).toBe(true)
+  })
+
+  it('headphones, headsets and speakerphones (which say handset) do not', () => {
+    expect(outLoud(headphones, [laptopMic])).toBe(false)
+    expect(outLoud({ ...headphones, formFactor: FORM.headset }, [laptopMic])).toBe(false)
+    const speakerphone: AudioEndpoint = { id: 'p', name: 'Echo Cancelling Speakerphone (Fabrikam Room Kit)', formFactor: FORM.handset, container: '{sp}' }
+    expect(outLoud(speakerphone, [laptopMic])).toBe(false)
+  })
+
+  it("a USB headset's earphones called speakers, with the app on its mic, do not", () => {
+    const usbOut: AudioEndpoint = { id: 'u', name: 'Speakers (Fabrikam USB Headset)', formFactor: FORM.speakers, container: USB_HEADSET }
+    const usbMic: AudioEndpoint = { id: 'um', name: 'Microphone (Fabrikam USB Headset)', formFactor: FORM_MIC, container: USB_HEADSET.toUpperCase() }
+    expect(outLoud(usbOut, [usbMic])).toBe(false)
+    expect(outLoud(usbOut, [laptopMic])).toBe(true)
+  })
+
+  it('unknown (no form factor, a remote desktop device, an unknown one): no', () => {
+    expect(outLoud({ id: 's', name: 'Speakers (Contoso(R) Audio)' }, [laptopMic])).toBe(false)
+    expect(outLoud({ ...speakers, formFactor: 0 }, [laptopMic])).toBe(false)
+    expect(outLoud({ ...speakers, formFactor: 10 }, [laptopMic])).toBe(false)
+  })
+})
+
 describe('checkOutput', () => {
-  it('12-01: Teams plays on the laptop speakers, the default output is the idle headset', () => {
-    expect(checkOutput(headsetDefault, appDevices(headsetDefault, ['teams'], isSelf))).toEqual({ kind: 'mismatch', outputs: [speakers], defaultOutput: headphones })
+  it('12-01 and 12-02: Teams plays on the laptop speakers, the default output is a headset: out loud', () => {
+    expect(checkOutput(headsetDefault, appDevices(headsetDefault, ['teams'], isSelf))).toEqual({
+      kind: 'mismatch',
+      outputs: [speakers],
+      defaultOutput: headphones,
+      loud: speakers
+    })
+  })
+
+  it('Teams in the headset while the default output is the speakers: a mismatch, not out loud', () => {
+    const r = report(speakers, session('capture', headsetMic, TEAMS), session('render', headphones, TEAMS))
+    expect(checkOutput(r, appDevices(r, ['teams'], isSelf))).toEqual({ kind: 'mismatch', outputs: [headphones], defaultOutput: speakers, loud: null })
   })
 
   it('ok when the app plays on the default output too', () => {
@@ -180,6 +241,31 @@ describe('MeetingDevices', () => {
     d.reset()
     expect([d.mismatch, d.mic, d.app]).toEqual([null, null, null])
   })
+
+  it('out loud while the mismatch is; the app moving into the headset ends it at once, the default output after the hold', () => {
+    const d = new MeetingDevices(5)
+    d.update(0, headsetDefault, ['teams'], isSelf)
+    expect(d.outLoud?.loud).toEqual(speakers)
+    // Teams switched to the headset, which isn't the default output: still a mismatch, no longer out loud.
+    d.update(1, report(speakers, session('capture', headsetMic, TEAMS), session('render', headphones, TEAMS)), ['teams'], isSelf)
+    expect([d.mismatch !== null, d.outLoud]).toEqual([true, null])
+    // Back on the speakers, then the speakers made the default output.
+    d.update(2, headsetDefault, ['teams'], isSelf)
+    d.update(3, report(speakers, session('capture', laptopMic, TEAMS), session('render', speakers, TEAMS)), ['teams'], isSelf)
+    d.tick(7.9)
+    expect(d.outLoud).not.toBeNull()
+    d.tick(8)
+    expect(d.outLoud).toBeNull()
+  })
+
+  it('timing paused: the output is decided afresh when it resumes, the mic is kept', () => {
+    const d = new MeetingDevices(5)
+    d.update(0, headsetDefault, ['teams'], isSelf)
+    d.forgetOutput()
+    expect([d.mismatch, d.outLoud, d.outputs, d.mic]).toEqual([null, null, [], laptopMic.name])
+    d.update(100, report(speakers, session('render', speakers, TEAMS)), ['teams'], isSelf)
+    expect(d.mismatch).toBeNull()
+  })
 })
 
 describe('warnings', () => {
@@ -199,10 +285,25 @@ describe('warnings', () => {
     expect(micSilentText(null)).toBe('No sound comes from the microphone.')
   })
 
+  it('out loud: why turns are not timed, and the two ways out', () => {
+    const m = checkOutput(headsetDefault, appDevices(headsetDefault, ['teams'], isSelf))
+    if (m.kind !== 'mismatch') throw new Error(m.kind)
+    expect(outLoudText('teams', m)).toBe(
+      "Teams plays on Speakers (Contoso(R) Audio), not on the default output, Headphones (Fabrikam BT Headset), so others' voices would count as yours. " +
+        "Choose Speakers (Contoso(R) Audio) as Windows' output (the speaker icon on the taskbar), or switch Teams to Headphones (Fabrikam BT Headset)."
+    )
+  })
+
   it('never say listening or hearing', () => {
     const m = checkOutput(headsetDefault, appDevices(headsetDefault, ['teams'], isSelf))
     if (m.kind !== 'mismatch') throw new Error(m.kind)
-    const all = [outputWarning('teams', m), micWarning('teams', 'a', 'b', 'chosen'), micWarning('teams', 'a', 'b', 'missing'), micSilentText('x')].join(' ')
+    const all = [
+      outputWarning('teams', m),
+      outLoudText('teams', m),
+      micWarning('teams', 'a', 'b', 'chosen'),
+      micWarning('teams', 'a', 'b', 'missing'),
+      micSilentText('x')
+    ].join(' ')
     expect(all).not.toMatch(/listen|hear/i)
   })
 })

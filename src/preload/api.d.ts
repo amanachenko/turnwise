@@ -101,6 +101,9 @@ export interface ListeningInfo {
   error: string | null
   /** The mic has given no sound for a while (core/meeting-devices.ts MicSilence): timing goes on, but can't work. */
   micSilent: boolean
+  /** The meeting app plays out loud on another output than the default one (S26): the mic picks up the others'
+   *  voices, so voice doesn't drive turns; `error` says what to change. */
+  outLoud: boolean
   /** Listening works, but without something it should have (the meeting app's devices, the loopback, an echo
    *  guard): the first of `warnings`. */
   warning: string | null

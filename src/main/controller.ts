@@ -9,18 +9,21 @@
 // The meeting app's devices (S24, core/meeting-devices.ts): while timing, the mic watcher reports which apps record
 // from and play on which device. With "Same as the meeting app" the mic follows the meeting app's; while the app
 // plays only on another output than the default one (which the loopback records), the loopback's voices don't
-// count. A mic that gives no sound for a while shows as "Can't time turns".
+// count. A mic that gives no sound for a while shows as "Can't time turns". So does the meeting app playing out
+// loud on that other output (S26): the mic picks up the others' voices, so voice doesn't drive turns until the app
+// or Windows' output changes.
 
 import { powerMonitor, screen } from 'electron'
 import type { Config } from '../core/config-schema'
 import { CpuAccount } from '../core/cpu-account'
 import { APP_LABEL, appsUsingMic, MEETING_APPS, type MeetingApp } from '../core/meeting-apps'
-import { MeetingDevices, micWarning, outputWarning, sameDevice } from '../core/meeting-devices'
+import { MeetingDevices, micWarning, outLoudText, outputWarning, sameDevice } from '../core/meeting-devices'
 import {
   arming,
   MeetingTracker,
   meetingLogEntry,
   newMeetingStats,
+  othersUnknown,
   toggleListening,
   type ArmingState,
   type MeetingEvent,
@@ -103,6 +106,8 @@ export class Controller {
   private tracedDevices = ''
   /** The meeting app's mic the audio engine was last asked to follow. */
   private sentFollow: string | null = null
+  /** While the meeting app plays out loud on another output than the default one (S26): why turns aren't timed. */
+  private outLoud: string | null = null
 
   /**
    * Test runs only (`npm run perf`): voice still flows (and costs what it costs), but drives no turns. Set it
@@ -164,9 +169,13 @@ export class Controller {
     }
     this.audio.onFrame = (frame) => {
       this.trace.frame(frame)
-      if (this.meetingApp) {
-        if (frame.me) this.meetingStats.speakingS += frame.dt
-        if (frame.far) this.meetingStats.othersS += frame.dt
+      // The meeting's voices, while they drive turns (not while the meeting app plays out loud elsewhere).
+      if (this.meetingApp && this.outLoud === null) {
+        const s = this.meetingStats
+        s.timedS += frame.dt
+        if (this.audio.farMissing) s.othersOffS += frame.dt
+        if (frame.me) s.speakingS += frame.dt
+        if (frame.far) s.othersS += frame.dt
       }
       const events = this.machine.voice(frame)
       if (events.length > 0) this.handle(events)
@@ -286,6 +295,8 @@ export class Controller {
       on: this.listening,
       reason: arming(this.arm).reason,
       ...status,
+      error: status.error ?? this.outLoud,
+      outLoud: this.outLoud !== null,
       micApp: this.micApp(),
       warning: warnings[0] ?? null,
       warnings
@@ -355,7 +366,11 @@ export class Controller {
     this.applyDevices()
   }
 
-  /** Opens the meeting app's mic if it changed, and leaves the loopback out while the app plays elsewhere. */
+  /**
+   * Opens the meeting app's mic if it changed, and leaves the loopback out while the app plays elsewhere. While it
+   * plays out loud there, voice stops driving turns, whatever the settings: the echo cancellation can't take the
+   * others' voices out either (it cancels what the default output plays).
+   */
   private applyDevices(): void {
     if (!this.listening) return
     const c = this.store.config
@@ -363,6 +378,13 @@ export class Controller {
     // already the one.
     if (this.followMic(c) !== this.sentFollow) this.startAudio(c)
     this.audio.setIgnoreFar(c.audio.speakerSound && this.devices.mismatch !== null)
+    const loud = this.devices.outLoud
+    const app = this.devices.app
+    const outLoud = loud && app ? outLoudText(app, loud) : null
+    if (outLoud !== this.outLoud) {
+      this.outLoud = outLoud
+      this.audioChanged()
+    }
     this.traceDevices()
   }
 
@@ -378,7 +400,8 @@ export class Controller {
       if (c.audio.micDeviceId !== 'meeting') out.push(micWarning(app, appMic, inUse, 'chosen'))
       else if (this.audio.followed === appMic) out.push(micWarning(app, appMic, inUse, 'missing'))
     }
-    if (c.audio.speakerSound && this.devices.mismatch) out.push(outputWarning(app, this.devices.mismatch))
+    // Out loud, "Can't time turns" says it all.
+    if (c.audio.speakerSound && this.devices.mismatch && this.outLoud === null) out.push(outputWarning(app, this.devices.mismatch))
     return out
   }
 
@@ -403,7 +426,8 @@ export class Controller {
       appMics: this.devices.mics.map((m) => m.name),
       appOutputs: this.devices.outputs.map((o) => o.name),
       defaultOutput: report?.defaultRender?.name ?? null,
-      mismatch: this.devices.mismatch !== null
+      mismatch: this.devices.mismatch !== null,
+      outLoud: this.outLoud !== null
     }
     const key = JSON.stringify(d)
     if (key === this.tracedDevices) return
@@ -436,6 +460,8 @@ export class Controller {
       } else {
         this.audio.stop()
         this.audio.setIgnoreFar(false)
+        this.devices.forgetOutput()
+        this.outLoud = null
         this.tracedDevices = ''
       }
     }
@@ -460,18 +486,22 @@ export class Controller {
     if (line) this.onTrace(traceFileName(wallMs), line)
   }
 
-  /** Lets voice drive turns while listening works. A turn running when listening stops ends there (listen-off). */
+  /**
+   * Lets voice drive turns while listening works, and the meeting app doesn't play out loud elsewhere. A turn running
+   * when that stops ends there (listen-off).
+   */
   private applyListening(): void {
-    this.handle(this.machine.setListening(this.now(), this.voiceActive && this.voiceTurns))
+    this.handle(this.machine.setListening(this.now(), this.voiceActive && this.voiceTurns && this.outLoud === null))
   }
 
   private audioChanged(): void {
     const { state, error, micSilent } = this.audio.status
-    if (this.listening && (state === 'error' || micSilent) && error && error !== this.audioWarned) {
-      this.audioWarned = error
-      this.notify("Turnwise can't time turns", micSilent ? `${error} Is it muted, or not the mic your meeting uses?` : error)
+    const problem = error ?? this.outLoud
+    if (this.listening && (state === 'error' || micSilent || this.outLoud) && problem && problem !== this.audioWarned) {
+      this.audioWarned = problem
+      this.notify("Turnwise can't time turns", micSilent ? `${problem} Is it muted, or not the mic your meeting uses?` : problem)
     }
-    if ((state === 'running' && !micSilent) || !this.listening) this.audioWarned = null
+    if ((state === 'running' && !micSilent && !this.outLoud) || !this.listening) this.audioWarned = null
     this.traceDevices()
     this.applyListening()
     this.onListeningChange()
@@ -595,12 +625,7 @@ export class Controller {
     const t = this.now()
     this.emitEnds(this.machine.tick(this.voiceActive ? t - VOICE_LAG_S : t))
     const c = this.store.config
-    if (this.meetingApp && this.voiceActive) {
-      this.meetingStats.listened = true
-      // The others' voices aren't counted with the speaker sound off, or while the meeting app plays on another
-      // output than the loopback records (S24), so the meeting's share is unknown.
-      if (!c.audio.speakerSound || this.devices.mismatch) this.meetingStats.othersOff = true
-    }
+    if (this.meetingApp && this.voiceActive && this.outLoud === null) this.meetingStats.listened = true
     const preset = activePreset(c.presets, c.activePresetId)
     const view = this.machine.view(t)
     let shown = view
@@ -631,8 +656,8 @@ export class Controller {
   private listeningState(): ListeningState {
     const L = this.listeningInfo()
     if (!L.on) return 'off'
-    // A mic that gives no sound: timing runs, but can't work.
-    if (L.state === 'error' || L.micSilent) return 'error'
+    // A mic that gives no sound, or picks up the others from a meeting app playing out loud: timing can't work.
+    if (L.state === 'error' || L.micSilent || L.outLoud) return 'error'
     return this.voiceActive ? 'on' : 'starting'
   }
 
@@ -692,7 +717,7 @@ export class Controller {
       budgets: c.presets.map((p) => ({ preset: p, label: budgetLabel(p) })),
       appsChosen: MEETING_APPS.some((a) => c.audio.listenToApps[a]),
       problems,
-      today: this.day.stats(today, this.meetingApp ? this.meetingStats : null),
+      today: this.day.stats(today, this.meetingApp ? { ...this.meetingStats, othersOff: othersUnknown(this.meetingStats) } : null),
       last,
       lastApp: last ? APP_LABEL[last.entry.app] : null
     })

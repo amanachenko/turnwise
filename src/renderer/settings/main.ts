@@ -200,7 +200,7 @@ function renderListening(s: SettingsSnapshot): void {
   button.textContent = L.on ? 'Stop timing' : 'Start timing'
   $('listen-status').textContent = !L.on
     ? 'Not timing'
-    : L.state === 'error' || L.micSilent
+    : L.state === 'error' || L.micSilent || L.outLoud
       ? "Can't time turns"
       : L.state === 'running'
         ? `Timing ${timingWhat(L.reason === 'meeting' && s.meeting.app ? APP_LABEL[s.meeting.app] : null)} · echo guard: ${METHOD_LABEL[L.method]}`

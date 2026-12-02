@@ -117,8 +117,18 @@ export function toggleListening(s: ArmingState, on: boolean): ArmingState {
 
 // ---- logs/meetings.jsonl ----
 
-/** 2: speakingS, othersS, talkShare, cpuPct. 3 (0.4.2): othersS and talkShare are null when the speaker sound was off. */
-export const MEETING_LOG_VERSION = 3
+/**
+ * 2: speakingS, othersS, talkShare, cpuPct. 3 (0.4.2): othersS and talkShare are null when the speaker sound was off.
+ * 4 (1.0.2): ... null only when the others' voices weren't counted for more than OTHERS_OFF_MAX of the time timed
+ * (the speaker sound off, the meeting app on another output, no loopback); before, any moment of that made them null.
+ */
+export const MEETING_LOG_VERSION = 4
+
+/**
+ * The others' time and the share are unknown when the others' voices weren't counted for more than this part of the
+ * time timed. Less (the meeting app on another output for the first 20 s of an hour) leaves them a little low.
+ */
+export const OTHERS_OFF_MAX = 0.05
 
 export interface MeetingStats {
   /** Turns that ended during the meeting. */
@@ -127,22 +137,27 @@ export interface MeetingStats {
   talkS: number
   /** Voice drove turns at some point during the meeting. */
   listened: boolean
-  /** Seconds my voice was heard (after the echo guard), and the others' voices, while listening. */
+  /** Seconds my voice was heard (after the echo guard), and the others' voices, while voice drove turns. */
   speakingS: number
   othersS: number
-  /** Timed at some point with the speaker sound off (audio.speakerSound): the others' voices weren't counted, so
-   *  othersS and the share are unknown. */
-  othersOff: boolean
+  /** Seconds voice drove turns, and of those, the seconds the others' voices weren't counted (see OTHERS_OFF_MAX). */
+  timedS: number
+  othersOffS: number
   /** Turnwise's average CPU use during the meeting, % of one core; null if unknown. */
   cpuPct: number | null
 }
 
 export function newMeetingStats(): MeetingStats {
-  return { turns: 0, talkS: 0, listened: false, speakingS: 0, othersS: 0, othersOff: false, cpuPct: null }
+  return { turns: 0, talkS: 0, listened: false, speakingS: 0, othersS: 0, timedS: 0, othersOffS: 0, cpuPct: null }
+}
+
+/** The others' voices weren't counted for too much of the meeting: their time and the share are unknown. */
+export function othersUnknown(stats: Pick<MeetingStats, 'timedS' | 'othersOffS'>): boolean {
+  return stats.othersOffS > OTHERS_OFF_MAX * stats.timedS
 }
 
 /** My share of the talking: speakingS / (speakingS + othersS); null when no voice was heard, or the others' voices
- *  weren't counted (the speaker sound was off). */
+ *  weren't counted (othersUnknown). */
 export function talkShare(stats: Pick<MeetingStats, 'speakingS' | 'othersS'> & { othersOff?: boolean }): number | null {
   if (stats.othersOff) return null
   const all = stats.speakingS + stats.othersS
@@ -162,10 +177,10 @@ export interface MeetingLogEntry {
   talkS: number
   listened: boolean
   speakingS: number
-  /** null: not counted, the speaker sound was off (v 3). */
+  /** null: not counted, e.g. the speaker sound was off (v 3; see othersUnknown). */
   othersS: number | null
-  /** My share of the voices heard, 0–1 (null: nothing heard, e.g. listening was off for the meeting, or the speaker
-   *  sound was off). */
+  /** My share of the voices heard, 0–1 (null: nothing heard, e.g. listening was off for the meeting, or the others'
+   *  voices weren't counted). */
   talkShare: number | null
   cpuPct: number | null
   endedBy: MeetingEndCause
@@ -179,6 +194,7 @@ export function meetingLogEntry(
   clock: ClockPair,
   offsetMin?: number
 ): MeetingLogEntry {
+  const othersOff = othersUnknown(stats)
   return {
     v: MEETING_LOG_VERSION,
     app: m.apps[0]!,
@@ -190,8 +206,8 @@ export function meetingLogEntry(
     talkS: r2(stats.talkS),
     listened: stats.listened,
     speakingS: r2(stats.speakingS),
-    othersS: stats.othersOff ? null : r2(stats.othersS),
-    talkShare: talkShare(stats),
+    othersS: othersOff ? null : r2(stats.othersS),
+    talkShare: talkShare({ ...stats, othersOff }),
     cpuPct: stats.cpuPct === null ? null : Math.round(stats.cpuPct * 10) / 10,
     endedBy
   }

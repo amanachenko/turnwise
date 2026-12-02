@@ -105,7 +105,10 @@ speeding up from once to twice a second, and a pill shows the overtime.
 - **The meeting app's devices** (`core/meeting-devices.ts`): while timing, the helper also reports Windows' audio
   sessions, that is, which app has a stream on which microphone or output. So Turnwise opens the microphone the
   meeting app actually uses, and it says so when the meeting app plays on a device other than the default output,
-  the only one the loopback can record.
+  the only one the loopback can record. If that other device plays out loud (speakers or a display, by Windows'
+  form factor, and not part of the same headset as the meeting app's microphone), the microphone picks up the
+  others' voices and neither the loopback nor the echo cancellation can take them out, since both work on the
+  default output. Turnwise then doesn't time turns, and says which output to choose.
 
 ## Settings, logs and data
 

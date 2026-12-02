@@ -62,6 +62,8 @@ export interface TraceDevices {
   /** Windows' default output (what the loopback records); `mismatch`: the app plays only elsewhere. */
   defaultOutput: string | null
   mismatch: boolean
+  /** ... and out loud there, so voice doesn't drive turns (S26). */
+  outLoud: boolean
 }
 
 /** One frame's voice detection on both streams (null: that stream sent nothing). */

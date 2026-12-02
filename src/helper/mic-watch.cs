@@ -14,9 +14,13 @@
 //   mic<TAB>key<TAB>key...   subkeys with LastUsedTimeStart set and LastUsedTimeStop 0, sorted; "mic" alone if none
 //   error<TAB>message        reading failed; it tries again in 5 s
 //   audio<TAB>{json}         while sessions are on: {"defaultRender", "defaultCapture", "communicationsCapture":
-//                            {"id", "name"} or null, "sessions": [{"flow": "render"|"capture", "device": {"id",
-//                            "name"}, "pid", "exes": [the process's exe path, its parent's, ...]}]}, running streams
-//                            only; names are PKEY_Device_FriendlyName, as Chromium labels its inputs
+//                            a device or null, "sessions": [{"flow": "render"|"capture", "device", "pid", "exes":
+//                            [the process's exe path, its parent's, ...]}]}, running streams only. A device is
+//                            {"id", "name", "formFactor", "container"}: the name is PKEY_Device_FriendlyName, as
+//                            Chromium labels its inputs; formFactor is Windows' EndpointFormFactor (1 speakers,
+//                            3 headphones, 5 headset, 9 a display's speakers...); container is the physical device
+//                            (PKEY_Device_ContainerId, "{...}"), shared by a headset's mic and earphones. The last two
+//                            are left out when Windows doesn't say.
 //   audio-error<TAB>message  reading the sessions failed; it tries again at the next read
 //
 // Built with the .NET Framework's csc.exe by scripts/build-helper.mts (C# 5, no SDK needed).
@@ -312,6 +316,7 @@ public static class AudioSessions
     {
         [FieldOffset(0)] public ushort vt;
         [FieldOffset(8)] public IntPtr pointer;
+        [FieldOffset(8)] public uint ui4;
     }
 
     [ComImport, Guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
@@ -407,13 +412,19 @@ public static class AudioSessions
 
     /** PKEY_Device_FriendlyName: "Microphone Array (Contoso(R) Audio)". */
     static PropertyKey FriendlyName = new PropertyKey { fmtid = new Guid("a45c254e-df1c-4efd-8020-67d146a850e0"), pid = 14 };
+    /** PKEY_AudioEndpoint_FormFactor: EndpointFormFactor, e.g. 1 speakers, 3 headphones, 5 headset. */
+    static PropertyKey FormFactor = new PropertyKey { fmtid = new Guid("1da5d803-d492-4edd-8c23-e0c0ffee7f0e"), pid = 0 };
+    /** PKEY_Device_ContainerId: the physical device the endpoint belongs to. */
+    static PropertyKey ContainerId = new PropertyKey { fmtid = new Guid("8c7ed206-3f8a-4827-b3ab-ae9e1faefc6c"), pid = 2 };
+    const ushort VT_UI4 = 19;
     const ushort VT_LPWSTR = 31;
+    const ushort VT_CLSID = 72;
 
     struct Session
     {
         public string Flow;
         public string DeviceId;
-        public string DeviceName;
+        public string DeviceJson;
         public int Pid;
     }
 
@@ -421,14 +432,14 @@ public static class AudioSessions
     sealed class Endpoint
     {
         public string Flow;
-        public string Name;
+        public string Json;
         public IAudioSessionManager2 Manager;
     }
 
     static IMMDeviceEnumerator enumerator;
     static readonly Dictionary<string, Endpoint> Endpoints = new Dictionary<string, Endpoint>();
-    /** Endpoint names by id (defaults too); they don't change while a device stays. */
-    static readonly Dictionary<string, string> Names = new Dictionary<string, string>();
+    /** Endpoints as the report gives them, by id (defaults too); they don't change while a device stays. */
+    static readonly Dictionary<string, string> Devices = new Dictionary<string, string>();
     static readonly SessionCreated Notification = new SessionCreated();
     static readonly DevicesChanged DeviceNotification = new DevicesChanged();
     static readonly SessionChanged SessionEvents = new SessionChanged();
@@ -464,7 +475,7 @@ public static class AudioSessions
             catch (Exception) { }
         }
         Endpoints.Clear();
-        Names.Clear();
+        Devices.Clear();
         defaultsJson = null;
         devicesDirty = true;
         if (enumerator != null)
@@ -528,7 +539,7 @@ public static class AudioSessions
             if (!first) json.Append(',');
             first = false;
             json.Append("{\"flow\":").Append(Str(s.Flow));
-            json.Append(",\"device\":{\"id\":").Append(Str(s.DeviceId)).Append(",\"name\":").Append(Str(s.DeviceName)).Append('}');
+            json.Append(",\"device\":").Append(s.DeviceJson);
             json.Append(",\"pid\":").Append(s.Pid).Append(",\"exes\":[");
             for (int i = 0; i < exes.Length; i++)
             {
@@ -566,7 +577,7 @@ public static class AudioSessions
                     if (d.Activate(ref iid, CLSCTX_ALL, IntPtr.Zero, out o) != 0 || o == null) continue;
                     Endpoint e = new Endpoint();
                     e.Flow = flowName;
-                    e.Name = NameOf(id, d);
+                    e.Json = DeviceOf(id, d);
                     e.Manager = (IAudioSessionManager2)o;
                     // Enumerate once before registering, as Windows expects; the notification then also keeps this
                     // manager's later enumerations up to date with new streams.
@@ -611,7 +622,7 @@ public static class AudioSessions
         {
             string id;
             if (d.GetId(out id) != 0 || id == null) return "null";
-            return "{\"id\":" + Str(id) + ",\"name\":" + Str(NameOf(id, d)) + "}";
+            return DeviceOf(id, d);
         }
         finally
         {
@@ -667,7 +678,7 @@ public static class AudioSessions
                     Session s = new Session();
                     s.Flow = endpoint.Flow;
                     s.DeviceId = id;
-                    s.DeviceName = endpoint.Name;
+                    s.DeviceJson = endpoint.Json;
                     s.Pid = (int)pid;
                     into.Add(s);
                 }
@@ -683,35 +694,47 @@ public static class AudioSessions
         }
     }
 
-    static string NameOf(string id, IMMDevice d)
+    /** The endpoint as the report gives it: {"id", "name", "formFactor", "container"} (see the top). */
+    static string DeviceOf(string id, IMMDevice d)
     {
-        string name;
-        if (Names.TryGetValue(id, out name)) return name;
-        name = Name(d);
-        Names[id] = name;
-        return name;
-    }
-
-    static string Name(IMMDevice d)
-    {
+        string json;
+        if (Devices.TryGetValue(id, out json)) return json;
+        StringBuilder b = new StringBuilder("{\"id\":").Append(Str(id));
         IPropertyStore store;
-        if (d.OpenPropertyStore(0, out store) != 0 || store == null) return "";
+        if (d.OpenPropertyStore(0, out store) != 0) store = null;
         try
         {
-            PropVariant v;
-            if (store.GetValue(ref FriendlyName, out v) != 0) return "";
-            try
-            {
-                return v.vt == VT_LPWSTR && v.pointer != IntPtr.Zero ? Marshal.PtrToStringUni(v.pointer) : "";
-            }
-            finally
-            {
-                PropVariantClear(ref v);
-            }
+            string name = store == null ? null : Read(store, FriendlyName) as string;
+            object formFactor = store == null ? null : Read(store, FormFactor);
+            object container = store == null ? null : Read(store, ContainerId);
+            b.Append(",\"name\":").Append(Str(name ?? ""));
+            if (formFactor is uint) b.Append(",\"formFactor\":").Append((uint)formFactor);
+            if (container is Guid) b.Append(",\"container\":").Append(Str(((Guid)container).ToString("B")));
         }
         finally
         {
-            Marshal.ReleaseComObject(store);
+            if (store != null) Marshal.ReleaseComObject(store);
+        }
+        json = b.Append('}').ToString();
+        Devices[id] = json;
+        return json;
+    }
+
+    /** A property as a string, a number or a GUID; null if it's missing or of another type. */
+    static object Read(IPropertyStore store, PropertyKey key)
+    {
+        PropVariant v;
+        if (store.GetValue(ref key, out v) != 0) return null;
+        try
+        {
+            if (v.vt == VT_LPWSTR && v.pointer != IntPtr.Zero) return Marshal.PtrToStringUni(v.pointer);
+            if (v.vt == VT_UI4) return v.ui4;
+            if (v.vt == VT_CLSID && v.pointer != IntPtr.Zero) return (Guid)Marshal.PtrToStructure(v.pointer, typeof(Guid));
+            return null;
+        }
+        finally
+        {
+            PropVariantClear(ref v);
         }
     }
 

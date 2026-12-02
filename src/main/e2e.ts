@@ -14,7 +14,17 @@ import { join } from 'node:path'
 import { app, globalShortcut, nativeTheme, screen, webContents, type BrowserWindow, type MenuItemConstructorOptions } from 'electron'
 import type { Config } from '../core/config-schema'
 import { edgeBand } from '../core/display-rule'
-import { EMPTY_SESSION_REPORT, MIC_SILENT_AFTER_S, bareLabel, sameDevice, sessionApp, type AudioEndpoint, type AudioSessionReport } from '../core/meeting-devices'
+import {
+  COMPUTER_CONTAINER,
+  EMPTY_SESSION_REPORT,
+  FORM,
+  MIC_SILENT_AFTER_S,
+  bareLabel,
+  sameDevice,
+  sessionApp,
+  type AudioEndpoint,
+  type AudioSessionReport
+} from '../core/meeting-devices'
 import type { MeetingLogEntry } from '../core/meetings'
 import type { PanelState } from '../core/panel'
 import { dayOf } from '../core/today'
@@ -827,7 +837,7 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
     check(
       'meetings.jsonl: voices heard, talk share, and the app’s own CPU use',
       m !== undefined &&
-        m.v === 3 &&
+        m.v === 4 &&
         typeof m.cpuPct === 'number' &&
         m.cpuPct > 0 &&
         (fakeMic ? m.speakingS > 0 && m.talkShare !== null && m.talkShare > 0 : m.talkShare === null || (m.talkShare >= 0 && m.talkShare <= 1)),
@@ -896,11 +906,11 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
     controller.mics.simulate([])
     const offLine = (await waitFor(() => readJsonl<MeetingLogEntry>(MEETINGS_LOG).slice(offMeetingsBefore), (l) => l.length > 0, 8000))[0]
     check(
-      "meeting with the speaker sound off: no loopback asked for; meetings.jsonl (v 3) has my speaking time but no others' time or share",
+      "meeting with the speaker sound off: no loopback asked for; meetings.jsonl (v 4) has my speaking time but no others' time or share",
       offRunning.state === 'running' &&
         !offRunning.loopback &&
         loopbackRequests() === requestsBefore &&
-        offLine?.v === 3 &&
+        offLine?.v === 4 &&
         offLine.othersS === null &&
         offLine.talkShare === null &&
         offLine.listened &&
@@ -954,8 +964,8 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
     const inputs = realInputs()
     const teamsExe = 'C:\\Program Files\\WindowsApps\\MSTeams_25.1.0_x64__8wekyb3d8bbwe\\ms-teams.exe'
     const webviewExe = 'C:\\Program Files (x86)\\Microsoft\\EdgeWebView\\Application\\131.0\\msedgewebview2.exe'
-    const speakersEp: AudioEndpoint = { id: 'out-speakers', name: 'Speakers (Test Audio)' }
-    const headphonesEp: AudioEndpoint = { id: 'out-headphones', name: 'Headphones (Test Headset)' }
+    const speakersEp: AudioEndpoint = { id: 'out-speakers', name: 'Speakers (Test Audio)', formFactor: FORM.speakers, container: COMPUTER_CONTAINER }
+    const headphonesEp: AudioEndpoint = { id: 'out-headphones', name: 'Headphones (Test Headset)', formFactor: FORM.headphones, container: '{7e57}' }
     const teamsUses = (mic: AudioEndpoint, output: AudioEndpoint, defaultOutput: AudioEndpoint): AudioSessionReport => ({
       defaultRender: defaultOutput,
       defaultCapture: null,
@@ -997,23 +1007,56 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
       { followed, usualMic, appMic: appMicEp.name, inputs }
     )
 
-    // Teams plays on the speakers while the default output (what the loopback records) is a headset.
+    // Teams plays out loud on the speakers while the default output (what the loopback records, and what the mic's
+    // echo cancellation takes out) is a headset (12-02, S26): the mic would take the others for me, so no turns.
+    const notesBeforeLoud = notes.length
+    const turnsBeforeLoud = loggedTurns().length
     controller.mics.simulateSessions(teamsUses(appMicEp, speakersEp, headphonesEp))
-    const mismatched = await runningInfo((l) => !l.loopback && l.warnings.length > 0, 8000)
+    const loud = await runningInfo((l) => l.outLoud, 8000)
+    const loudText =
+      "Teams plays on Speakers (Test Audio), not on the default output, Headphones (Test Headset), so others' voices would count as yours. " +
+      "Choose Speakers (Test Audio) as Windows' output (the speaker icon on the taskbar), or switch Teams to Headphones (Test Headset)."
+    const loudTray = controller.trayModel()
+    ps = await openPanel()
+    ps = (await waitFor(panelDebug, (x) => x.state?.status.word === "Can't time turns", 3000)).state
+    panel.close()
+    await delay(fakeMic ? 7000 : 2000) // the fixture speaks in every 7 s
+    const loudView = controller.view()
+    const loudNote = notes.slice(notesBeforeLoud).find((n) => n.title === "Turnwise can't time turns")
+    check(
+      "devices: Teams playing out loud on another output than the default one: “Can't time turns” with what to change, in the tooltip, the panel and a notification; no turns meanwhile",
+      loud.outLoud &&
+        !loud.loopback &&
+        loud.error === loudText &&
+        loud.warnings.length === 0 &&
+        loudTray?.icon.kind === 'error' &&
+        loudTray.status.startsWith("Can't time turns: Teams plays on Speakers") &&
+        ps?.problems[0] === loudText &&
+        loudNote?.content === loudText &&
+        loudView.phase === 'idle' &&
+        loggedTurns().length === turnsBeforeLoud,
+      { loud, loudTray, panelProblems: ps?.problems, loudNote, phase: loudView.phase, turns: loggedTurns().length - turnsBeforeLoud }
+    )
+
+    // Teams moves into the headset, which still isn't the default output: timing again, without the others' voices.
+    controller.mics.simulateSessions(teamsUses(appMicEp, headphonesEp, speakersEp))
+    const mismatched = await runningInfo((l) => !l.outLoud && !l.loopback && l.warnings.length > 0, 8000)
     const mismatchText =
-      "Others' voices aren't counted: Teams plays on Speakers (Test Audio), not on the default output, Headphones (Test Headset). Turns end when you pause."
+      "Others' voices aren't counted: Teams plays on Headphones (Test Headset), not on the default output, Speakers (Test Audio). Turns end when you pause."
     ps = await openPanel()
     ps = (await waitFor(panelDebug, (x) => x.state?.problems.includes(mismatchText) ?? false, 3000)).state
     panel.close()
-    await delay(fakeMic ? 7000 : 2000) // the fixture speaks in every 7 s
+    await delay(fakeMic ? 7000 : 2000)
     const mismatchLine = await endPlayedMeeting()
     check(
-      'devices: Teams playing on another output than the default one: the loopback no longer counts, a warning in the panel and the menu, and the meeting logs no others or share',
+      'devices: Teams playing in a headset that is not the default output: timing goes on, the loopback no longer counts, a warning in the panel and the menu, and the meeting logs no others or share',
       !mismatched.loopback &&
+        mismatched.error === null &&
         mismatched.warning === mismatchText &&
         controller.trayModel() !== null &&
         (ps?.problems.includes(mismatchText) ?? false) &&
-        mismatchLine?.othersS === null &&
+        mismatchLine?.v === 4 &&
+        mismatchLine.othersS === null &&
         mismatchLine.talkShare === null &&
         (!fakeMic || mismatchLine.speakingS > 0),
       { mismatched, panelProblems: ps?.problems, mismatchLine }
