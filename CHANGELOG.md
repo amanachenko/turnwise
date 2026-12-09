@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.0.3 – 2026-12-09
+
+- Back-to-back meetings in the same app now count as two meetings, each with its own numbers and summary: a Teams
+  call, then the next Teams meeting a few seconds later, or one Meet call, then another in the same tab. Before, a
+  gap of less than ten seconds made them one meeting. To tell the next meeting from rejoining the same one or
+  switching devices, Turnwise reads the meeting app's window titles during a meeting in Teams, Chrome or Edge. They
+  stay in memory and are never saved. Zoom's and the other apps' titles don't name the meeting, so for those a short
+  gap still stays one meeting.
+
 ## 1.0.2 – 2026-12-02
 
 - When the meeting app plays out loud on speakers that aren't Windows' output (say, a headset is still connected

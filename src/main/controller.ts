@@ -12,6 +12,11 @@
 // count. A mic that gives no sound for a while shows as "Can't time turns". So does the meeting app playing out
 // loud on that other output (S26): the mic picks up the others' voices, so voice doesn't drive turns until the app
 // or Windows' output changes.
+//
+// Back-to-back meetings in the same app (S27, core/meeting-titles.ts): during a meeting in Teams, Chrome or Edge the
+// mic watcher reports that app's window titles. When the app lets go of the mic and takes it back within the
+// meeting's end delay, and the titles name another meeting, the meeting ends where the app let go and the next one
+// starts where it took the mic back; timing carries on.
 
 import { powerMonitor, screen } from 'electron'
 import type { Config } from '../core/config-schema'
@@ -30,6 +35,7 @@ import {
   type MeetingLogEntry,
   type MeetingStats
 } from '../core/meetings'
+import { MeetingTitles, meetingNames, titleExes } from '../core/meeting-titles'
 import { panelState, type PanelState } from '../core/panel'
 import { activePreset, budgetLabel, budgetShort, budgetTotal } from '../core/presets'
 import { previewView } from '../core/preview'
@@ -38,7 +44,7 @@ import { listeningAction, tooltipStatus, tooltipTurn, trayIcon, type ListeningSt
 import { TraceSampler, traceFileName, type TraceDevices, type TraceEvent, type TraceLine } from '../core/trace'
 import { DayLog, dayOf, meetingSummaryText, SUMMARY_MIN_S } from '../core/today'
 import { autostartEntry } from '../core/welcome'
-import { isoLocal, turnLogEntry, type TurnContext, type TurnLogEntry } from '../core/turn-log'
+import { isoLocal, r2, turnLogEntry, type TurnContext, type TurnLogEntry } from '../core/turn-log'
 import { TurnMachine, type TurnEvent, type TurnRecord, type TurnView } from '../core/turn-machine'
 import type { ListeningInfo, MeetingInfo } from '../preload/api'
 import { AudioEngine, type AudioOptions } from './audio'
@@ -108,6 +114,8 @@ export class Controller {
   private sentFollow: string | null = null
   /** While the meeting app plays out loud on another output than the default one (S26): why turns aren't timed. */
   private outLoud: string | null = null
+  /** The meeting names the meeting app's windows showed lately (S27); in memory only. */
+  private readonly titles = new MeetingTitles()
 
   /**
    * Test runs only (`npm run perf`): voice still flows (and costs what it costs), but drives no turns. Set it
@@ -196,6 +204,7 @@ export class Controller {
     }
     this.mics.onChange = () => this.micsChanged()
     this.mics.onSessions = () => this.sessionsChanged()
+    this.mics.onWindows = () => this.windowsChanged()
   }
 
   start(): void {
@@ -516,16 +525,30 @@ export class Controller {
     this.refresh()
   }
 
+  /** The meeting app's windows changed: what they name now goes to the titles, which may settle a retake. */
+  private windowsChanged(): void {
+    this.titles.see(this.now(), meetingNames(this.meetingApp, this.mics.windows ?? []))
+    this.updateMeetings()
+  }
+
   /**
    * Feeds the allowed apps using the mic to the tracker; also runs every second, so a meeting ends on time. When
-   * one meeting app hands over to another, the end and the next start come together: timing carries on.
+   * one meeting app hands over to another, the end and the next start come together: timing carries on. So they do
+   * when the meeting's app took the mic back and its titles name the next meeting.
    */
   private updateMeetings(): void {
     const allow = this.store.config.audio.listenToApps
     const t = this.now()
     const events = this.meetings.update(t, this.micApps.filter((a) => allow[a]))
-    for (const e of events) {
+    const retake = this.meetings.retake
+    const verdict = retake ? this.titles.verdict(retake.off, retake.on, t) : 'wait'
+    if (verdict === 'same') this.meetings.settle()
+    const split = verdict === 'next' ? this.meetings.split() : []
+    if (retake && split.length > 0) this.traceSplit(retake.on - retake.off)
+    for (const e of [...events, ...split]) {
       if (e.type === 'start') {
+        // The next meeting in the same app keeps the titles: they're what told it apart.
+        if (!split.includes(e)) this.titles.reset()
         this.meetingApp = e.meeting.apps[0] ?? null
         this.meetingStats = newMeetingStats()
         this.devices.reset()
@@ -533,7 +556,17 @@ export class Controller {
         this.arm = { ...this.arm, meeting: true, skipped: false }
       } else this.endMeeting(t, e)
     }
-    if (events.length > 0) this.syncListening()
+    if (events.length + split.length > 0) this.syncListening()
+    // Only the meeting app's windows, and only while its titles can name meetings; none are kept after the meeting.
+    if (!this.meetingApp) this.titles.reset()
+    this.mics.watchWindows(titleExes(this.meetingApp))
+  }
+
+  /** The voice trace notes a split (no titles: they're never written anywhere). */
+  private traceSplit(gapS: number): void {
+    if (!this.tracing || !this.meetingApp) return
+    const wallMs = Date.now()
+    this.onTrace(traceFileName(wallMs), { t: isoLocal(wallMs), event: 'meeting-split', app: this.meetingApp, gapS: r2(gapS) })
   }
 
   private endMeeting(t: number, e: MeetingEvent): void {

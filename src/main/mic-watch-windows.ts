@@ -3,7 +3,8 @@
 // changes arrive at once and it costs nothing in between. If the helper can't run, the store is read with reg.exe
 // every 5 s instead (each read starts a process, which can cost tens of ms of CPU, so not more often).
 // While Turnwise times turns, the helper also reports Windows' audio sessions (S24): which apps record from or play
-// on which device (core/meeting-devices.ts). The reg.exe fallback has none.
+// on which device (core/meeting-devices.ts). During a meeting in Teams, Chrome or Edge it reports that app's window
+// titles (S27), which tell back-to-back meetings apart (core/meeting-titles.ts). The reg.exe fallback has neither.
 // Windows only: main/meeting-detector.ts creates it there and nowhere else.
 
 import { execFile, spawn, type ChildProcess } from 'node:child_process'
@@ -13,6 +14,7 @@ import { createInterface } from 'node:readline'
 import { app } from 'electron'
 import { keyForExe, parseConsentStore, type MicConsumer, type WatchMethod } from '../core/meeting-apps'
 import { parseSessionReport, type AudioSessionReport } from '../core/meeting-devices'
+import { parseWindowReport, type AppWindow } from '../core/meeting-titles'
 import type { MicWatcher } from '../core/mic-watcher'
 
 const KEY = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone'
@@ -46,6 +48,7 @@ export class MicWatch implements MicWatcher {
   /** The consent-store keys in use changed (also called once the first report is in). */
   onChange: () => void = () => {}
   onSessions: () => void = () => {}
+  onWindows: () => void = () => {}
 
   private child: ChildProcess | null = null
   private pollTimer: NodeJS.Timeout | null = null
@@ -60,6 +63,10 @@ export class MicWatch implements MicWatcher {
   private sessionsWanted = false
   private realSessions: AudioSessionReport | null = null
   private simulatedSessions: AudioSessionReport | null = null
+  /** The exes whose windows are wanted (sent to each helper that starts); empty: none. */
+  private windowExes: string[] = []
+  private realWindows: AppWindow[] | null = null
+  private simulatedWindows: AppWindow[] | null = null
 
   constructor(private readonly helperPath: string) {}
 
@@ -107,6 +114,24 @@ export class MicWatch implements MicWatcher {
     this.onSessions()
   }
 
+  get windows(): AppWindow[] | null {
+    return this.simulatedWindows ?? this.realWindows
+  }
+
+  watchWindows(exes: readonly string[]): void {
+    const wanted = [...exes].map((e) => e.toLowerCase()).sort()
+    if (wanted.join(' ') === this.windowExes.join(' ')) return
+    this.windowExes = wanted
+    this.tellHelper()
+    if (wanted.length === 0 && this.realWindows !== null) this.windowsReport(null)
+  }
+
+  /** e2e: act as if these were the windows (null: back to the real reports). */
+  simulateWindows(windows: AppWindow[] | null): void {
+    this.simulatedWindows = windows
+    this.onWindows()
+  }
+
   start(): void {
     if (this.running) return
     this.running = true
@@ -123,6 +148,7 @@ export class MicWatch implements MicWatcher {
     const child = this.child
     this.child = null
     this.realSessions = null
+    this.realWindows = null
     if (child) {
       child.removeAllListeners('exit')
       child.stdin?.end() // it quits when its input closes
@@ -161,16 +187,20 @@ export class MicWatch implements MicWatcher {
       } else if (kind === 'audio-error') {
         console.warn(`mic watch: reading the audio sessions failed: ${rest.join(' ')}`)
         this.sessionsReport(null)
+      } else if (kind === 'windows') {
+        this.windowsReport(this.windowExes.length > 0 ? parseWindowReport(rest.join('\t')) : null)
       }
     })
     child.on('error', (e) => this.helperStopped(`The helper didn't start: ${e.message}`))
     child.on('exit', (code) => this.helperStopped(`The helper stopped (exit code ${code}).`))
   }
 
-  /** Asks the helper for audio sessions, or tells it to stop. */
+  /** Tells the helper what to report besides the mic's users: audio sessions or not, and whose windows. */
   private tellHelper(): void {
     const stdin = this.child?.stdin
-    if (stdin && stdin.writable) stdin.write(this.sessionsWanted ? 'sessions on\n' : 'sessions off\n')
+    if (!stdin || !stdin.writable) return
+    stdin.write(this.sessionsWanted ? 'sessions on\n' : 'sessions off\n')
+    stdin.write(['windows', ...this.windowExes].join(' ') + '\n')
   }
 
   private sessionsReport(report: AudioSessionReport | null): void {
@@ -179,10 +209,17 @@ export class MicWatch implements MicWatcher {
     if (this.simulatedSessions === null) this.onSessions()
   }
 
+  private windowsReport(windows: AppWindow[] | null): void {
+    if (JSON.stringify(windows) === JSON.stringify(this.realWindows)) return
+    this.realWindows = windows
+    if (this.simulatedWindows === null) this.onWindows()
+  }
+
   private helperStopped(message: string): void {
     if (!this.running || this.method_ !== 'helper') return
     this.child = null
     this.sessionsReport(null)
+    this.windowsReport(null)
     this.error_ = message
     const wait = RESTART_MS[this.restarts++]
     if (wait === undefined) {

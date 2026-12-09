@@ -48,6 +48,16 @@ export type TraceEvent =
       event: 'mic-sound'
       mic: string | null
     }
+  | {
+      t: string
+      /**
+       * The meeting's app took the mic back `gapS` after letting go, and its window titles named another meeting
+       * (core/meeting-titles.ts): that was the next meeting (S27). The titles themselves are never written.
+       */
+      event: 'meeting-split'
+      app: string
+      gapS: number
+    }
 
 /** What the devices are (S24), written whenever any of it changes while listening. */
 export interface TraceDevices {

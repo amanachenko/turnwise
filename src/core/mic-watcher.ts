@@ -5,6 +5,7 @@
 
 import type { WatchMethod } from './meeting-apps'
 import type { AudioSessionReport } from './meeting-devices'
+import type { AppWindow } from './meeting-titles'
 
 export interface MicWatcher {
   /** The keys in use changed (also called once the first report is in). */
@@ -38,16 +39,29 @@ export interface MicWatcher {
   watchSessions(on: boolean): void
   /** Test runs: act as if this were the report (null: back to the real ones). */
   simulateSessions(report: AudioSessionReport | null): void
+  /** The window report changed (S27). */
+  onWindows: () => void
+  /**
+   * The titles of the watched exes' windows (core/meeting-titles.ts): the simulated ones if set, else the last real
+   * report while watching. Null when not watching, before the first report, or where there are none.
+   */
+  readonly windows: AppWindow[] | null
+  /** Report the windows of these exes (file names, lowercase), or none ([]: stop). Asked for during a meeting. */
+  watchWindows(exes: readonly string[]): void
+  /** Test runs: act as if these were the windows (null: back to the real reports). */
+  simulateWindows(windows: AppWindow[] | null): void
 }
 
 /** A platform without a watcher: no app ever uses the mic, unless a test run says so. */
 export class NoMicWatcher implements MicWatcher {
   onChange: () => void = () => {}
   onSessions: () => void = () => {}
+  onWindows: () => void = () => {}
   readonly method: WatchMethod = 'off'
   readonly storeKeys = null
   private simulated: string[] | null = null
   private simulatedSessions: AudioSessionReport | null = null
+  private simulatedWindows: AppWindow[] | null = null
 
   constructor(readonly error: string | null) {}
 
@@ -77,5 +91,16 @@ export class NoMicWatcher implements MicWatcher {
   simulateSessions(report: AudioSessionReport | null): void {
     this.simulatedSessions = report
     this.onSessions()
+  }
+
+  get windows(): AppWindow[] | null {
+    return this.simulatedWindows
+  }
+
+  watchWindows(_exes: readonly string[]): void {}
+
+  simulateWindows(windows: AppWindow[] | null): void {
+    this.simulatedWindows = windows
+    this.onWindows()
   }
 }

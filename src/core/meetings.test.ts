@@ -128,6 +128,60 @@ describe('MeetingTracker', () => {
     expect(m.current).toBeNull()
     expect(m.update(73, [])).toEqual([])
   })
+
+  it("notes when the meeting's app takes the mic back after a short release (S27)", () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['teams'])
+    expect(m.retake).toBeNull()
+    m.update(1874, [])
+    expect(m.retake).toBeNull()
+    expect(m.update(1879, ['teams'])).toEqual([])
+    expect(m.retake).toEqual({ off: 1874, on: 1879 })
+    // Still held a second later: the same retake.
+    m.update(1880, ['teams'])
+    expect(m.retake).toEqual({ off: 1874, on: 1879 })
+  })
+
+  it('split(): the meeting ends when its app let go, the next one in the same app starts when it took the mic back', () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['teams'])
+    m.update(30, ['teams', 'slack'])
+    m.update(40, ['teams'])
+    m.update(1874, [])
+    m.update(1879, ['teams'])
+    const events = m.split()
+    expect(events).toMatchObject([
+      { type: 'end', end: 1874, endedBy: 'released', meeting: { apps: ['teams', 'slack'], start: 0 } },
+      { type: 'start', meeting: { apps: ['teams'], start: 1879, releasedAt: null } }
+    ])
+    expect(m.current).toBe(events[1]!.meeting)
+    expect(m.retake).toBeNull()
+    expect(m.split()).toEqual([])
+    expect(m.update(3800, [])).toEqual([])
+    expect(m.update(3810, [])).toMatchObject([{ type: 'end', end: 3800, meeting: { start: 1879 } }])
+  })
+
+  it('settle() keeps one meeting; so does letting go again before a verdict', () => {
+    const m = new MeetingTracker(10)
+    m.update(0, ['chrome'])
+    m.update(100, [])
+    m.update(104, ['chrome'])
+    m.settle()
+    expect(m.retake).toBeNull()
+    expect(m.split()).toEqual([])
+    m.update(200, [])
+    m.update(203, ['chrome'])
+    expect(m.retake).toEqual({ off: 200, on: 203 })
+    m.update(204, [])
+    expect(m.retake).toBeNull()
+    expect(m.split()).toEqual([])
+    // Nothing is noted when the meeting ends, or for an app that takes over.
+    expect(m.update(214, [])).toMatchObject([{ type: 'end', end: 204 }])
+    m.update(300, ['zoom'])
+    m.update(301, ['teams'])
+    expect(m.update(311, ['teams'])).toMatchObject([{ type: 'end' }, { type: 'start', meeting: { apps: ['teams'] } }])
+    expect(m.retake).toBeNull()
+  })
 })
 
 describe('arming', () => {

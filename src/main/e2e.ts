@@ -26,6 +26,7 @@ import {
   type AudioSessionReport
 } from '../core/meeting-devices'
 import type { MeetingLogEntry } from '../core/meetings'
+import { TITLES_DECIDE_S, type AppWindow } from '../core/meeting-titles'
 import type { PanelState } from '../core/panel'
 import { dayOf } from '../core/today'
 import { shiftDay, traceDay, traceFileName, type TraceEvent, type TraceLine } from '../core/trace'
@@ -955,6 +956,64 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
         handedOver.app === 'teams' &&
         (handedOver.tray?.startsWith('On · Teams') ?? false),
       { handoffLines, handedOver, handoffStops }
+    )
+    await waitFor(dom, (x) => x.phase === 'idle' && !x.visible, 8000)
+
+    // Back-to-back meetings in the same app (S27, 1.0.3): Teams lets go of the mic for a moment (here 0.4 s, under
+    // the test runs' 1 s end delay) and takes it back. Its window titles (played, with made-up names) name another
+    // meeting: two meetings, split where it let go and where it took the mic back, and timing carries on. A rejoin
+    // (the same meeting's window back) stays one meeting.
+    const teamsMain: AppWindow = { exe: 'ms-teams.exe', title: 'Chat | Planning | Microsoft Teams' }
+    const teamsMeeting = (name: string): AppWindow => ({ exe: 'ms-teams.exe', title: `${name} | Microsoft Teams` })
+    const splitBefore = readJsonl<MeetingLogEntry>(MEETINGS_LOG).length
+    controller.mics.simulate([TEAMS_KEY])
+    await waitFor(() => controller.listeningInfo(), (l) => l.state === 'running' && controller.meetingInfo().app === 'teams', 15_000)
+    // The helper reports the windows once asked, as the meeting starts.
+    controller.mics.simulateWindows([teamsMain, teamsMeeting('Weekly planning')])
+    await delay(1500)
+    let splitStops = 0
+    const stopForSplit = controller.audio.stop
+    controller.audio.stop = function (this: typeof controller.audio) {
+      splitStops++
+      stopForSplit.call(this)
+    }
+    const leftAt = Date.now()
+    controller.mics.simulateWindows([teamsMain])
+    controller.mics.simulate([])
+    await delay(400)
+    const joinedAt = Date.now()
+    controller.mics.simulateWindows([teamsMain, { exe: 'ms-teams.exe', title: 'Meeting join | Design review | Microsoft Teams' }])
+    controller.mics.simulate([TEAMS_KEY])
+    await delay(500)
+    controller.mics.simulateWindows([teamsMain, teamsMeeting('Design review')])
+    const splitFirst = (await waitFor(() => readJsonl<MeetingLogEntry>(MEETINGS_LOG).slice(splitBefore), (l) => l.length > 0, (TITLES_DECIDE_S + 4) * 1000))[0]
+    const afterSplit = { info: controller.listeningInfo(), app: controller.meetingInfo().app }
+    // A rejoin: the meeting's window closes and comes back.
+    controller.mics.simulateWindows([teamsMain])
+    controller.mics.simulate([])
+    await delay(400)
+    controller.mics.simulateWindows([teamsMain, teamsMeeting('Design review')])
+    controller.mics.simulate([TEAMS_KEY])
+    await delay((TITLES_DECIDE_S + 1.5) * 1000)
+    const linesAfterRejoin = readJsonl<MeetingLogEntry>(MEETINGS_LOG).slice(splitBefore).length
+    controller.audio.stop = stopForSplit
+    controller.mics.simulate([])
+    controller.mics.simulateWindows(null)
+    const splitLines = await waitFor(() => readJsonl<MeetingLogEntry>(MEETINGS_LOG).slice(splitBefore), (l) => l.length > 1, 8000)
+    const splitSecond = splitLines[1]
+    check(
+      "meetings: Teams taking the mic back with another meeting's window logs two meetings, split where it let go and took it back; a rejoin stays one; timing carries on",
+      splitLines.length === 2 &&
+        linesAfterRejoin === 1 &&
+        splitFirst?.app === 'teams' &&
+        splitSecond?.app === 'teams' &&
+        Math.abs(Date.parse(splitFirst.end) - leftAt) < 600 &&
+        Math.abs(Date.parse(splitSecond.start) - joinedAt) < 600 &&
+        splitStops === 0 &&
+        afterSplit.info.on &&
+        afterSplit.info.state === 'running' &&
+        afterSplit.app === 'teams',
+      { splitLines, linesAfterRejoin, afterSplit, splitStops, leftAt: isoLocal(leftAt), joinedAt: isoLocal(joinedAt) }
     )
     await waitFor(dom, (x) => x.phase === 'idle' && !x.visible, 8000)
 

@@ -1,7 +1,8 @@
 // Meetings and arming. A meeting is a stretch of time while an allowlisted app (audio.listenToApps) uses the
-// microphone; when another such app takes over from it, that's the next meeting. It arms Turnwise: it listens, and
-// the stripe shows. Pure: the app list comes in from the
-// mic watcher (core/mic-watcher.ts; on Windows the consent store), decisions go out.
+// microphone; when another such app takes over from it, that's the next meeting, and so is the same app taking the
+// mic back after a moment when its window titles name another meeting (core/meeting-titles.ts). It arms Turnwise: it
+// listens, and the stripe shows. Pure: the app list comes in from the mic watcher (core/mic-watcher.ts; on Windows
+// the consent store), decisions go out.
 
 import type { MeetingApp } from './meeting-apps'
 import { r2, wallTime, type ClockPair } from './turn-log'
@@ -9,7 +10,8 @@ import { r2, wallTime, type ClockPair } from './turn-log'
 /**
  * Apps often let go of the mic for a moment (switching devices, rejoining); a meeting ends after its app has been
  * without it this long. If another meeting app has the mic by then, that's the next meeting (a Meet call, then a
- * Teams call straight after).
+ * Teams call straight after). The same app taking it back sooner is the same meeting, unless its titles say it's the
+ * next one (`retake`, `split`).
  */
 export const MEETING_END_DELAY_S = 10
 
@@ -32,11 +34,20 @@ export class MeetingTracker {
   private meeting: Meeting | null = null
   /** Other meeting apps seen with the mic since the meeting's app let go, and when each was first seen. */
   private away = new Map<MeetingApp, number>()
+  private retake_: Retake | null = null
 
   constructor(public endDelayS = MEETING_END_DELAY_S) {}
 
   get current(): Meeting | null {
     return this.meeting
+  }
+
+  /**
+   * The meeting's app let go of the mic and took it back within the delay (S27), until `split` or `settle` says
+   * whether that was the next meeting. Cleared when the app lets go again: that gap stays part of the meeting.
+   */
+  get retake(): Retake | null {
+    return this.retake_
   }
 
   /**
@@ -50,9 +61,11 @@ export class MeetingTracker {
       // The meeting's app has the mic (again): whoever used it meanwhile was part of this meeting.
       for (const a of [...this.away.keys(), ...apps]) if (!m.apps.includes(a)) m.apps.push(a)
       this.away.clear()
+      if (m.releasedAt !== null) this.retake_ = { off: m.releasedAt, on: now }
       m.releasedAt = null
       return []
     }
+    if (m.releasedAt === null) this.retake_ = null
     m.releasedAt ??= now
     for (const a of apps) if (!this.away.has(a)) this.away.set(a, now)
     if (now - m.releasedAt < this.endDelayS) return []
@@ -65,19 +78,44 @@ export class MeetingTracker {
     return [end, this.begin(next[0]![1], next.map(([a]) => a))]
   }
 
+  /**
+   * The retake was the next meeting (its window titles say so): the meeting ends when its app let go, and the next
+   * one, in the same app, starts when it took the mic back. Nothing without a retake.
+   */
+  split(): MeetingEvent[] {
+    const m = this.meeting
+    const r = this.retake_
+    if (!m || !r) return []
+    const end: MeetingEvent = { type: 'end', meeting: m, end: r.off, endedBy: 'released' }
+    return [end, this.begin(r.on, [m.apps[0]!])]
+  }
+
+  /** The retake was the same meeting (a rejoin, a device switch), or the titles can't tell. */
+  settle(): void {
+    this.retake_ = null
+  }
+
   /** Ends a meeting in progress now (Turnwise is quitting). */
   close(now: number): MeetingEvent[] {
     const m = this.meeting
     if (!m) return []
     this.meeting = null
     this.away.clear()
+    this.retake_ = null
     return [{ type: 'end', meeting: m, end: m.releasedAt ?? now, endedBy: 'quit' }]
   }
 
   private begin(start: number, apps: MeetingApp[]): MeetingEvent {
     this.meeting = { apps, start, releasedAt: null }
+    this.retake_ = null
     return { type: 'start', meeting: this.meeting }
   }
+}
+
+/** When the meeting's app let go of the mic, and when it took it back. */
+export interface Retake {
+  off: number
+  on: number
 }
 
 // ---- arming ----

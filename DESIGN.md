@@ -101,7 +101,14 @@ speeding up from once to twice a second, and a pill shows the overtime.
 - **Arming** (`core/meetings.ts`): while an app ticked in Settings uses the microphone, a meeting is on: Turnwise
   times turns and the stripe shows. It ends 10 s after the last such app lets go, since apps often drop the
   microphone for a moment. Turnwise's own entry is skipped. Each app is recognised by its consent-store key
-  (`core/meeting-apps.ts`).
+  (`core/meeting-apps.ts`). If another meeting app has the microphone by then, that's the next meeting.
+- **Back-to-back meetings in the same app** (`core/meeting-titles.ts`): a short gap looks the same whether it was
+  the next meeting, a rejoin or a device switch. During a meeting in Teams, Chrome or Edge the helper reports that
+  app's window titles every second, and they tell: Teams opens a window named after each meeting, and a Meet tab is
+  titled with the meeting's name. If a name shown just before the gap doesn't come back within 5 s of the app taking
+  the microphone back, and another one shows, the meeting ends where the app let go and the next one starts where
+  it took the microphone back. Otherwise, or for apps whose titles don't name meetings (Zoom, Slack), it stays one
+  meeting. The titles stay in memory and are never written anywhere.
 - **The meeting app's devices** (`core/meeting-devices.ts`): while timing, the helper also reports Windows' audio
   sessions, that is, which app has a stream on which microphone or output. So Turnwise opens the microphone the
   meeting app actually uses, and it says so when the meeting app plays on a device other than the default output,

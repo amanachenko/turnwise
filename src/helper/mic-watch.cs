@@ -4,10 +4,15 @@
 // While Turnwise times turns it also reports Windows' audio sessions (from 0.4.3): which apps have a stream running
 // on which microphone or output, and the default devices, so Turnwise can time the devices the meeting app uses.
 //
+// During a meeting in Teams, Chrome or Edge it also reports that app's window titles (from 1.0.3), which tell
+// back-to-back meetings in the same app apart (src/core/meeting-titles.ts).
+//
 // Input (one command per line):
 //   sessions on              start reporting audio sessions: one report at once, then each change (a new stream,
 //                            a stream starting or stopping, a device change: within about 0.3 s)
 //   sessions off             stop (the default)
+//   windows exe exe...       report the titles of these exes' windows (file names, any case): one report at once,
+//                            then each change, read every second; "windows" alone stops (the default)
 // It quits when its standard input closes (Turnwise went away).
 //
 // Output (UTF-8, one line per change, the first one at start):
@@ -22,6 +27,8 @@
 //                            (PKEY_Device_ContainerId, "{...}"), shared by a headset's mic and earphones. The last two
 //                            are left out when Windows doesn't say.
 //   audio-error<TAB>message  reading the sessions failed; it tries again at the next read
+//   windows<TAB>[json]       while windows are asked for: [{"exe": the file name, lowercase, "title"}] for each
+//                            visible window of those exes with a title (minimized and other desktops' too), sorted
 //
 // Built with the .NET Framework's csc.exe by scripts/build-helper.mts (C# 5, no SDK needed).
 
@@ -70,6 +77,7 @@ static class MicWatch
         stdin.IsBackground = true;
         stdin.Start();
         AudioSessions.Start();
+        MeetingWindows.Start();
 
         string last = null;
         using (AutoResetEvent changed = new AutoResetEvent(false))
@@ -120,6 +128,8 @@ static class MicWatch
                 string cmd = line.Trim();
                 if (cmd == "sessions on") AudioSessions.Watch(true);
                 else if (cmd == "sessions off") AudioSessions.Watch(false);
+                else if (cmd == "windows" || cmd.StartsWith("windows "))
+                    MeetingWindows.Watch(cmd.Substring(7).Split(new char[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
             }
         }
         catch (Exception) { }
@@ -780,7 +790,7 @@ public static class AudioSessions
     static extern bool Process32NextW(IntPtr snapshot, ref ProcessEntry entry);
 
     /** The exe path and creation time of a running process; null if it can't be opened. */
-    static string Exe(int pid, out long created)
+    internal static string Exe(int pid, out long created)
     {
         created = 0;
         IntPtr h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
@@ -853,7 +863,7 @@ public static class AudioSessions
         return result;
     }
 
-    static string Str(string s)
+    internal static string Str(string s)
     {
         if (s == null) return "null";
         StringBuilder b = new StringBuilder(s.Length + 2);
@@ -875,5 +885,118 @@ public static class AudioSessions
         }
         b.Append('"');
         return b.ToString();
+    }
+}
+
+/**
+ * The titles of the meeting app's windows (from 1.0.3), read every second while Turnwise asks for some exes' windows,
+ * and reported when they change. Nothing runs while none are asked for. A read lists the top-level windows (a few
+ * hundred at most) and costs well under a millisecond.
+ */
+public static class MeetingWindows
+{
+    const int PollMs = 1000;
+    /** Longer titles are cut here (GetWindowText's buffer). */
+    const int MaxTitle = 512;
+    /**
+     * Each window's exe comes from its process id, cached: opening every process each second cost about 0.3 % of a
+     * core. The cache is emptied this often, so a process id Windows gave to a new process is looked up again.
+     */
+    const int ForgetExesEvery = 60;
+
+    static readonly AutoResetEvent Wake = new AutoResetEvent(false);
+    static volatile string[] exes = new string[0];
+    static readonly Dictionary<uint, string> ExeOf = new Dictionary<uint, string>();
+    static int reads;
+
+    delegate bool EnumProc(IntPtr hwnd, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool EnumWindows(EnumProc callback, IntPtr lParam);
+
+    [DllImport("user32.dll")]
+    static extern bool IsWindowVisible(IntPtr hwnd);
+
+    /** For another process's window this reads the caption Windows keeps, without asking that process (no hang). */
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern int GetWindowTextW(IntPtr hwnd, StringBuilder text, int max);
+
+    [DllImport("user32.dll")]
+    static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
+
+    public static void Start()
+    {
+        Thread t = new Thread(Run);
+        t.IsBackground = true;
+        t.Start();
+    }
+
+    /** These exes' windows from now on (none: stop). */
+    public static void Watch(string[] value)
+    {
+        string[] lower = new string[value.Length];
+        for (int i = 0; i < value.Length; i++) lower[i] = value[i].ToLowerInvariant();
+        exes = lower;
+        Wake.Set();
+    }
+
+    static void Run()
+    {
+        string last = null;
+        string[] lastAsked = null;
+        while (true)
+        {
+            Wake.WaitOne(exes.Length > 0 ? PollMs : Timeout.Infinite);
+            string[] asked = exes;
+            // A new request is answered at once, even if the windows look the same.
+            if (!ReferenceEquals(asked, lastAsked)) last = null;
+            lastAsked = asked;
+            if (asked.Length == 0)
+            {
+                ExeOf.Clear();
+                continue;
+            }
+            if (++reads % ForgetExesEvery == 0) ExeOf.Clear();
+            try
+            {
+                string now = Report(asked);
+                if (now != last && ReferenceEquals(asked, exes))
+                {
+                    MicWatch.Emit("windows\t" + now);
+                    last = now;
+                }
+            }
+            catch (Exception)
+            {
+                last = null;
+            }
+        }
+    }
+
+    static string Report(string[] asked)
+    {
+        List<string> items = new List<string>();
+        StringBuilder title = new StringBuilder(MaxTitle);
+        EnumWindows(delegate (IntPtr h, IntPtr unused)
+        {
+            if (!IsWindowVisible(h)) return true;
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            string exe;
+            if (!ExeOf.TryGetValue(pid, out exe))
+            {
+                long created;
+                string path = AudioSessions.Exe((int)pid, out created);
+                exe = path == null ? "" : System.IO.Path.GetFileName(path).ToLowerInvariant();
+                ExeOf[pid] = exe;
+            }
+            if (Array.IndexOf(asked, exe) < 0) return true;
+            title.Length = 0;
+            if (GetWindowTextW(h, title, MaxTitle) <= 0) return true;
+            items.Add("{\"exe\":" + AudioSessions.Str(exe) + ",\"title\":" + AudioSessions.Str(title.ToString()) + "}");
+            return true;
+        }, IntPtr.Zero);
+        items.Sort(StringComparer.Ordinal);
+        return "[" + string.Join(",", items.ToArray()) + "]";
     }
 }

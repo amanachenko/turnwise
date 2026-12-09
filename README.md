@@ -78,6 +78,9 @@ it out to keep it in view.
 - **What it uses:** your microphone, to tell when you're talking, and the sound your speakers play, to tell when
   others are. Both are checked moment by moment on your computer, as "speech or not" and a loudness level, and
   thrown away. No sound is ever recorded or stored, and voices are never recognised.
+- **Window titles, during a meeting in Teams, Chrome or Edge:** Turnwise reads that app's window titles, to tell
+  back-to-back meetings apart (another meeting's name after a short gap means the next meeting). They stay in
+  memory and are never saved.
 - **The speaker sound is optional.** Settings → Timing → "Use speaker sound to tell when others talk". With it off,
   your turn ends only once you go quiet, and your share of the talk isn't counted.
 - **What it keeps,** in `%APPDATA%\Turnwise`:
