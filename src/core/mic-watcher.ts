@@ -35,7 +35,10 @@ export interface MicWatcher {
    * report, or where there are none (reading the consent store with reg.exe, other platforms).
    */
   readonly sessions: AudioSessionReport | null
-  /** Report audio sessions or not. Turnwise asks while it times turns; the watcher reads nothing otherwise. */
+  /**
+   * Report audio sessions or not. Turnwise asks from the start (S28: meetings start from the meeting apps' mic
+   * streams too; until then it asked only while timing).
+   */
   watchSessions(on: boolean): void
   /** Test runs: act as if this were the report (null: back to the real ones). */
   simulateSessions(report: AudioSessionReport | null): void

@@ -17,6 +17,7 @@ import {
   outLoudText,
   outputWarning,
   parseSessionReport,
+  recordingApps,
   sameDevice,
   sessionApp,
   type AudioEndpoint,
@@ -94,6 +95,29 @@ describe('sessionApp', () => {
     expect(sessionApp(session('render', speakers, CHROME, TEAMS), isSelf)).toBe('chrome')
     expect(sessionApp(session('capture', laptopMic, SELF), isSelf)).toBe('self')
     expect(sessionApp(session('capture', laptopMic, SELF.toUpperCase()), isSelf)).toBe('self')
+  })
+})
+
+describe('recordingApps (S28)', () => {
+  it('the meeting apps with a mic stream running, once each, in a fixed order; never us', () => {
+    expect(recordingApps(headsetDefault, isSelf)).toEqual(['teams'])
+    const zoom = 'C:\\Users\\me\\AppData\\Roaming\\Zoom\\bin\\Zoom.exe'
+    const r = report(
+      speakers,
+      session('capture', laptopMic, CHROME),
+      session('capture', headsetMic, WEBVIEW, TEAMS),
+      session('capture', laptopMic, TEAMS),
+      session('render', speakers, zoom),
+      session('capture', laptopMic, SELF)
+    )
+    expect(recordingApps(r, isSelf)).toEqual(['teams', 'chrome'])
+  })
+
+  it('none: no report, an app only playing, only us, or an app that is no meeting app', () => {
+    expect(recordingApps(null, isSelf)).toEqual([])
+    expect(recordingApps(report(speakers, session('render', speakers, TEAMS)), isSelf)).toEqual([])
+    expect(recordingApps(report(speakers, session('capture', laptopMic, SELF)), isSelf)).toEqual([])
+    expect(recordingApps(report(speakers, session('capture', laptopMic, 'C:\\Windows\\System32\\SoundRecorder.exe')), isSelf)).toEqual([])
   })
 })
 

@@ -1,8 +1,10 @@
 // mic-watch: reports which apps are using the microphone, from Windows' privacy consent store
 // (HKCU\...\CapabilityAccessManager\ConsentStore\microphone), each time that changes. Turnwise runs it while
 // it runs; it waits for registry change notifications, so it costs nothing in between.
-// While Turnwise times turns it also reports Windows' audio sessions (from 0.4.3): which apps have a stream running
-// on which microphone or output, and the default devices, so Turnwise can time the devices the meeting app uses.
+// It also reports Windows' audio sessions when asked (from 0.4.3): which apps have a stream running on which
+// microphone or output, and the default devices, so Turnwise can time the devices the meeting app uses. From 1.0.4
+// Turnwise asks all along: a meeting app's microphone stream starts a meeting too, since after a Windows update
+// (build 26300) the consent store stopped noting microphone use.
 //
 // During a meeting in Teams, Chrome or Edge it also reports that app's window titles (from 1.0.3), which tell
 // back-to-back meetings in the same app apart (src/core/meeting-titles.ts).
@@ -198,6 +200,8 @@ public static class AudioSessions
     static volatile bool poked;
     /** pid → its exe chain, while sessions are on (cleared when they go off). Checked against the creation time. */
     static readonly Dictionary<int, KeyValuePair<long, string[]>> Chains = new Dictionary<int, KeyValuePair<long, string[]>>();
+    /** Sessions stay on for days now (from 1.0.4): past this many processes the cache starts over. */
+    const int MaxChains = 500;
 
     public static void Start()
     {
@@ -238,6 +242,7 @@ public static class AudioSessions
                 poked = false;
                 Thread.Sleep(SettleMs);
             }
+            if (Chains.Count > MaxChains) Chains.Clear();
             try
             {
                 string now = Report();

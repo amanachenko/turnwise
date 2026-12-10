@@ -1041,6 +1041,9 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
       waitFor(() => controller.listeningInfo(), (l) => l.state === 'running' && ok(l), ms)
     const endPlayedMeeting = async (): Promise<MeetingLogEntry | undefined> => {
       const before = readJsonl<MeetingLogEntry>(MEETINGS_LOG).length
+      // Teams lets go of the mic: its mic stream stops (it still plays), and the consent store says so (S28).
+      const report = controller.mics.sessions
+      if (report) controller.mics.simulateSessions({ ...report, sessions: report.sessions.filter((x) => x.flow !== 'capture') })
       controller.mics.simulate([])
       const line = (await waitFor(() => readJsonl<MeetingLogEntry>(MEETINGS_LOG).slice(before), (l) => l.length > 0, 8000))[0]
       await waitFor(() => controller.listeningInfo(), (l) => !l.on, 6000)
@@ -1153,6 +1156,25 @@ export async function runE2E({ controller, store, settings, welcome, log, traces
       "devices: Teams on a mic that isn't in the list: the usual one is timed, with a warning",
       missing.mic !== null && missing.warning === `Teams uses USB Headset (Not Here), which isn't in the microphone list; timing uses ${bareLabel(missing.mic)} instead.`,
       missing
+    )
+
+    // A meeting from the mic stream alone (S28, 1.0.4): after a Windows update (build 26300) the consent store no
+    // longer notes mic use, so Teams' capture stream starts the meeting, and its end ends it.
+    const streamBefore = readJsonl<MeetingLogEntry>(MEETINGS_LOG).length
+    controller.mics.simulate([])
+    controller.mics.simulateSessions(teamsUses(appMicEp, speakersEp, speakersEp))
+    const fromStream = await runningInfo(() => controller.meetingInfo().app === 'teams')
+    const streamMeeting = controller.meetingInfo()
+    const streamLine = await endPlayedMeeting()
+    check(
+      "meetings: Teams' mic stream alone starts a meeting (the consent store silent, as since Windows build 26300), and the stream stopping ends it",
+      fromStream.on &&
+        fromStream.reason === 'meeting' &&
+        streamMeeting.app === 'teams' &&
+        streamMeeting.micApps.join() === 'teams' &&
+        streamLine?.app === 'teams' &&
+        readJsonl<MeetingLogEntry>(MEETINGS_LOG).length === streamBefore + 1,
+      { fromStream, streamMeeting, streamLine }
     )
     controller.mics.simulateSessions(EMPTY_SESSION_REPORT)
     await waitFor(dom, (x) => x.phase === 'idle' && !x.visible, 8000)

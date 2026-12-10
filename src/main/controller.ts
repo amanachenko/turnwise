@@ -6,8 +6,11 @@
 // them). The tray panel (core/panel.ts) gets what to show only while it is open; today's numbers come from a
 // DayLog of the day's turns and meetings (core/today.ts).
 //
-// The meeting app's devices (S24, core/meeting-devices.ts): while timing, the mic watcher reports which apps record
-// from and play on which device. With "Same as the meeting app" the mic follows the meeting app's; while the app
+// Meetings start when a meeting app uses the mic: the consent store says so, or (S28) the app has a mic stream
+// running, from the mic watcher's audio-session reports, which it sends all along.
+//
+// The meeting app's devices (S24, core/meeting-devices.ts): the same reports say which apps record from and play on
+// which device. With "Same as the meeting app" the mic follows the meeting app's; while the app
 // plays only on another output than the default one (which the loopback records), the loopback's voices don't
 // count. A mic that gives no sound for a while shows as "Can't time turns". So does the meeting app playing out
 // loud on that other output (S26): the mic picks up the others' voices, so voice doesn't drive turns until the app
@@ -22,7 +25,7 @@ import { powerMonitor, screen } from 'electron'
 import type { Config } from '../core/config-schema'
 import { CpuAccount } from '../core/cpu-account'
 import { APP_LABEL, appsUsingMic, MEETING_APPS, type MeetingApp } from '../core/meeting-apps'
-import { MeetingDevices, micWarning, outLoudText, outputWarning, sameDevice } from '../core/meeting-devices'
+import { MeetingDevices, micWarning, outLoudText, outputWarning, recordingApps, sameDevice } from '../core/meeting-devices'
 import {
   arming,
   MeetingTracker,
@@ -203,7 +206,10 @@ export class Controller {
       )
     }
     this.mics.onChange = () => this.micsChanged()
-    this.mics.onSessions = () => this.sessionsChanged()
+    this.mics.onSessions = () => {
+      if (this.appsOnMic().join() !== this.micApps.join()) this.micsChanged()
+      this.sessionsChanged()
+    }
     this.mics.onWindows = () => this.windowsChanged()
   }
 
@@ -229,6 +235,8 @@ export class Controller {
     this.topmostTimer = setInterval(() => {
       if (this.overlay.shown) this.overlay.reassertTopmost()
     }, TOPMOST_EVERY_MS)
+    // The audio sessions all along (S28): meetings start from the meeting apps' mic streams too.
+    this.mics.watchSessions(true)
     this.mics.start()
     this.panelTimer = setTimeout(() => {
       this.panelTimer = null
@@ -461,8 +469,6 @@ export class Controller {
     const listen = arming(this.arm).listen
     if (listen !== this.listening) {
       this.listening = listen
-      // Which apps use which device: asked for only while timing (the helper reads nothing otherwise).
-      this.mics.watchSessions(listen)
       if (listen) {
         this.lastTurnS = null
         this.startAudio(this.store.config)
@@ -518,8 +524,19 @@ export class Controller {
 
   // ---- meetings ----
 
+  /**
+   * The known meeting apps using the mic, never us: those the consent store lists, and (S28) those with a mic
+   * stream running. After a Windows update (build 26300) the consent store stopped noting mic use; the streams
+   * tell the same, a fraction of a second later.
+   */
+  private appsOnMic(): MeetingApp[] {
+    const isSelf = (key: string): boolean => this.mics.isSelf(key)
+    const apps = new Set([...appsUsingMic(this.mics.keys, isSelf), ...recordingApps(this.mics.sessions, isSelf)])
+    return MEETING_APPS.filter((a) => apps.has(a))
+  }
+
   private micsChanged(): void {
-    this.micApps = appsUsingMic(this.mics.keys, (key) => this.mics.isSelf(key))
+    this.micApps = this.appsOnMic()
     this.updateMeetings()
     this.onListeningChange()
     this.refresh()

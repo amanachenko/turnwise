@@ -2,6 +2,7 @@ import { mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
+import { EMPTY_SESSION_REPORT } from '../core/meeting-devices'
 import type { MeetingLogEntry } from '../core/meetings'
 import { parseJsonl } from '../core/today'
 import { turnLogEntry, type TurnLogEntry } from '../core/turn-log'
@@ -101,8 +102,10 @@ function startApp(): void {
     traceLog.flush()
     store.close()
   })
-  // Test runs play meetings themselves; a real one on this machine mustn't arm them.
+  // Test runs play meetings themselves; a real one on this machine mustn't arm them, by the consent store or by its
+  // mic stream (the real-device e2e run, TT_E2E_REAL_AUDIO=1, checks the real stream reports).
   if (testRun) controller.mics.simulate([])
+  if (testRun && process.env.TT_E2E_REAL_AUDIO !== '1') controller.mics.simulateSessions(EMPTY_SESSION_REPORT)
   controller.start()
   // Until it is answered (core/welcome.ts), for fresh installs and earlier configs alike. Never in test runs: e2e
   // opens it hidden.

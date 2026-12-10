@@ -2,8 +2,9 @@
 // Normally through the mic-watch helper (src/helper/mic-watch.cs), which waits for registry change notifications:
 // changes arrive at once and it costs nothing in between. If the helper can't run, the store is read with reg.exe
 // every 5 s instead (each read starts a process, which can cost tens of ms of CPU, so not more often).
-// While Turnwise times turns, the helper also reports Windows' audio sessions (S24): which apps record from or play
-// on which device (core/meeting-devices.ts). During a meeting in Teams, Chrome or Edge it reports that app's window
+// The helper also reports Windows' audio sessions (S24): which apps record from or play on which device
+// (core/meeting-devices.ts). From S28 (1.0.4) Turnwise asks for them all along, since a meeting app's mic stream
+// starts a meeting too: after a Windows update (build 26300) the consent store stopped noting mic use. During a meeting in Teams, Chrome or Edge it reports that app's window
 // titles (S27), which tell back-to-back meetings apart (core/meeting-titles.ts). The reg.exe fallback has neither.
 // Windows only: main/meeting-detector.ts creates it there and nowhere else.
 

@@ -12,7 +12,7 @@
 //   doesn't time turns then (controller.ts), and says what to change.
 // Pure (unit-tested): reports and times in, decisions and words out.
 
-import { APP_LABEL, identifyApp, keyForExe, type MeetingApp } from './meeting-apps'
+import { APP_LABEL, identifyApp, keyForExe, MEETING_APPS, type MeetingApp } from './meeting-apps'
 
 /** An input as the audio page lists it (preload/api.ts AudioDevice). */
 interface Input {
@@ -121,6 +121,21 @@ export function sessionApp(s: AudioSession, isSelf: (key: string) => boolean): M
     if (app) return app
   }
   return null
+}
+
+/**
+ * The meeting apps recording from a mic right now (a capture stream running), once each, in MEETING_APPS order;
+ * never Turnwise. A meeting starts from these as it does from the consent store (S28): after a Windows update
+ * (build 26300, 2026-12) the consent store stopped noting when apps use the mic.
+ */
+export function recordingApps(report: AudioSessionReport | null, isSelf: (key: string) => boolean): MeetingApp[] {
+  const found = new Set<MeetingApp>()
+  for (const s of report?.sessions ?? []) {
+    if (s.flow !== 'capture') continue
+    const app = sessionApp(s, isSelf)
+    if (app && app !== 'self') found.add(app)
+  }
+  return MEETING_APPS.filter((a) => found.has(a))
 }
 
 export interface AppDevices {

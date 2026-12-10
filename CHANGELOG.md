@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.0.4 – 2026-12-10
+
+- Meetings are noticed again after a Windows update. Since one in December 2026 (Windows 11 build 26300), Windows
+  no longer notes in its privacy settings when an app uses the microphone, and that's what Turnwise watched: it
+  didn't come on for a meeting at all. Now it also watches the microphone streams themselves, and a meeting app
+  recording from a microphone starts a meeting, as before. It costs next to nothing between changes.
+
 ## 1.0.3 – 2026-12-09
 
 - Back-to-back meetings in the same app now count as two meetings, each with its own numbers and summary: a Teams
